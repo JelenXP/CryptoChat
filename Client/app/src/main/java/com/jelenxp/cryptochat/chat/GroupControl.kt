@@ -106,7 +106,29 @@ object GroupControl {
         mySealPrivateKeyBase64 = if (reuseStoredKeys) existing!!.mySealPrivateKeyBase64 else mySeal.privateKeyBase64,
         mySealPublicKeyBase64 = if (reuseStoredKeys) existing!!.mySealPublicKeyBase64 else mySeal.publicKeyBase64,
         usedMemberIds = (existing?.usedMemberIds ?: emptySet()) + roster.members.map { it.memberIdHex },
+        // Platný balík = jsem (znovu) aktivní člen, i kdyby skupina dřív skončila.
+        endedReason = GroupEnd.NONE,
     )
+
+    /**
+     * Adoptuje oznámení o KONCI členství ([GroupRemoved]): podepsaný roster s VYŠŠÍ epochou,
+     * ve kterém už nejsem (odebrání), resp. jen admin (zrušení). Ověřuje se proti
+     * PINNUTÉMU admin klíči — podvržené oznámení (jiný klíč / stará epocha / roster, kde
+     * pořád jsem) se zahodí. GS se nemění (odebraný nový GS nesmí dostat).
+     */
+    fun applyRemoved(removed: GroupRemoved, store: GroupStore): ApplyResult {
+        if (removed.reason != GroupEnd.REMOVED && removed.reason != GroupEnd.DISBANDED) return ApplyResult.INVALID
+        val roster = decodeValid(removed.rosterBytesBase64) ?: return ApplyResult.INVALID
+        val existing = store.getGroup(removed.groupIdHex) ?: return ApplyResult.INVALID
+        if (roster.groupIdHex != existing.groupId) return ApplyResult.INVALID
+        if (!GroupRoster.verify(roster, removed.rosterSigBase64, existing.adminPublicKeyBase64)) return ApplyResult.INVALID
+        if (GroupRoster.adminPublicKey(roster) != existing.adminPublicKeyBase64) return ApplyResult.INVALID
+        if (existing.amIAdmin) return ApplyResult.INVALID // admin sám sebe neodebírá
+        if (roster.groupEpoch <= existing.groupEpoch) return ApplyResult.STALE
+        if (roster.members.any { it.memberIdHex == existing.myMemberId }) return ApplyResult.INVALID
+        if (existing.isEnded) return ApplyResult.STALE
+        return applied(store.upsert(existing.copy(endedReason = removed.reason, groupEpoch = roster.groupEpoch)))
+    }
 
     private fun decodeValid(rosterBytesBase64: String): GroupRoster.Roster? {
         val roster = try { GroupRoster.decode(Base64Util.decode(rosterBytesBase64)) } catch (_: Exception) { null } ?: return null

@@ -100,4 +100,15 @@ object GroupChatScreenLogic {
      */
     fun newIncomingSince(messages: List<GroupChatMessage>, seenUpTo: Long): Int =
         messages.count { !it.outgoing && !it.isSystem && it.timestamp > seenUpTo }
+
+}
+
+/**
+ * Text potvrzení odchodu ze skupiny: skončená = jen smazat lokálně, admin = zrušení pro
+ * všechny, člen = odchod (ostatní to uvidí). Sdílí seznam, chat i detail skupiny.
+ */
+fun groupLeaveConfirmText(group: com.jelenxp.cryptochat.chat.Group): Int = when {
+    group.isEnded -> com.jelenxp.cryptochat.R.string.group_delete_confirm
+    group.amIAdmin -> com.jelenxp.cryptochat.R.string.group_leave_confirm_admin
+    else -> com.jelenxp.cryptochat.R.string.group_leave_confirm
 }

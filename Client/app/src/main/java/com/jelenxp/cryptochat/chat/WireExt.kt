@@ -122,6 +122,8 @@ object WireExt {
     const val GROUP_CTRL_INVITE = 0   // admin→nováček: pozvánka (jméno, počet, adminPub) pro kartu
     const val GROUP_CTRL_PUBKEYS = 1  // nováček→admin: jeho skupinové pubkeys po „Přijmout"
     const val GROUP_CTRL_BUNDLE = 2   // admin→člen: GroupBundle (GS + podepsaný roster)
+    const val GROUP_CTRL_REMOVED = 3  // admin→bývalý člen: GroupRemoved (důvod + podepsaný roster BEZ něj, bez GS)
+    const val GROUP_CTRL_LEAVE = 4    // člen→admin: GroupLeave („odcházím" - admin ho odebere a rotuje GS)
 
     /** Fáze re-key handshake (subtype v [TYPE_REKEY]). Čísla se nerecyklují. */
     const val REKEY_OFFER = 0

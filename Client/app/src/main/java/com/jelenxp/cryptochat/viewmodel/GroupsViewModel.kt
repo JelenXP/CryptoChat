@@ -113,9 +113,16 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
      * Nástupnictví admina není, takže „opustit" = smazat lokálně.
      */
     fun deleteGroup(groupId: String) {
+        val leaving = _groups.value.find { it.groupId == groupId }
         _groups.value = _groups.value.filterNot { it.groupId == groupId }
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
+            // Nejdřív dej vědět ostatním (adminovi / členům), dokud máme klíče a vazby.
+            leaving?.let { g ->
+                runCatching {
+                    GroupActions.leave(ctx, g, com.jelenxp.cryptochat.data.ContactRepository(ctx).getContacts())
+                }
+            }
             runCatching { store.delete(groupId) }
             runCatching { GroupChatRepository(ctx).clear(groupId) }
             runCatching { GroupMediaStore.clear(ctx, groupId) }

@@ -114,6 +114,7 @@ class GroupStore(
         put("sealPriv", g.mySealPrivateKeyBase64)
         put("sealPub", g.mySealPublicKeyBase64)
         put("used", JSONArray(g.usedMemberIds.toList()))
+        if (g.endedReason != GroupEnd.NONE) put("ended", g.endedReason)
     }
 
     private fun fromJson(o: JSONObject): Group? {
@@ -137,6 +138,7 @@ class GroupStore(
             mySealPrivateKeyBase64 = o.optString("sealPriv"),
             mySealPublicKeyBase64 = o.optString("sealPub"),
             usedMemberIds = used,
+            endedReason = o.optInt("ended", GroupEnd.NONE),
         )
     }
 

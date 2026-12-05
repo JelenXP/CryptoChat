@@ -72,10 +72,15 @@ object GroupActions {
         crypto: StorageCrypto = KeystoreStorageCrypto,
     ): Boolean {
         // Už jsem člen (BUNDLE dorazil dřív) → není co dělat, jen ukliď kartu.
-        if (GroupStore(context, crypto).getGroup(invite.groupIdHex) != null) {
+        val store = GroupStore(context, crypto)
+        val already = store.getGroup(invite.groupIdHex)
+        if (already != null && !already.isEnded) {
             GroupInviteStore.remove(context, adminContact.id)
             return true
         }
+        // Znovupozvání po odebrání: starý (skončený) záznam zahoď, ať se nováček připojí
+        // čistě (nové klíče, nový memberId). Historie zpráv leží zvlášť a zůstane.
+        if (already != null && !store.delete(already.groupId)) return false
         val existing = GroupJoinStore.get(context, invite.groupIdHex, crypto)
         val sign: GroupIdentity.SignKeyPair
         val seal: GroupIdentity.SealKeyPair
@@ -161,19 +166,65 @@ object GroupActions {
         memberIdHex: String,
         allContacts: List<Contact>,
         crypto: StorageCrypto = KeystoreStorageCrypto,
+        notifyRemoved: Boolean = true,
     ): Boolean {
         if (!group.amIAdmin) return false
         val store = GroupStore(context, crypto)
+        val current = store.getGroup(group.groupId) ?: group
         val result = try {
-            GroupAdmin.removeMember(group, memberIdHex)
+            GroupAdmin.removeMember(current, memberIdHex)
         } catch (_: Exception) {
             return false
         }
+        // Kontakt odebíraného zjisti PŘED unbind (pak už vazba není).
+        val removedContact = GroupAdminState.contactForMember(context, group.groupId, memberIdHex, crypto)
+            ?.let { cid -> allContacts.firstOrNull { it.id == cid } }
         if (!store.upsert(result.adminGroup)) return false
+        // Odebraný se to DOZVÍ (dřív mu skupina dál „žila" a jeho zprávy nikam nešly):
+        // podepsaný roster nové epochy bez něj, BEZ nového GS. Best-effort.
+        if (notifyRemoved && removedContact != null) {
+            val notice = GroupRemoved(group.groupId, GroupEnd.REMOVED, result.rosterBytesBase64, result.rosterSigBase64)
+            runCatching { RelaySync.sendGroupCtrl(context, removedContact, WireExt.GROUP_CTRL_REMOVED, GroupRemoved.encode(notice)) }
+        }
         GroupAdminState.unbindMember(context, group.groupId, memberIdHex, crypto)
         GroupSystemEvents.recordRosterChange(context, group, result.adminGroup, crypto) // „X byl odebrán"
         distributeBundles(context, result, allContacts, newcomerId = null, newcomerContact = null, crypto = crypto)
         return true
+    }
+
+    /**
+     * Opuštění skupiny ZE SÍTĚ (před smazáním lokální kopie):
+     *  - člen pošle adminovi [GroupLeave] → admin ho odebere a ostatní to uvidí,
+     *  - admin skupinu ZRUŠÍ: každý člen dostane [GroupRemoved] s důvodem
+     *    [GroupEnd.DISBANDED] (nástupnictví admina zatím není, bez admina by se
+     *    členství už nikdy nedalo změnit).
+     * Skončená skupina nic neposílá. Best-effort; vrací počet odeslaných oznámení.
+     */
+    fun leave(
+        context: Context,
+        group: Group,
+        allContacts: List<Contact>,
+        crypto: StorageCrypto = KeystoreStorageCrypto,
+    ): Int {
+        val current = GroupStore(context, crypto).getGroup(group.groupId) ?: group
+        if (current.isEnded) return 0
+        val byId = allContacts.associateBy { it.id }
+        fun contactOf(memberId: String) =
+            GroupAdminState.contactForMember(context, current.groupId, memberId, crypto)?.let { byId[it] }
+        if (!current.amIAdmin) {
+            val admin = contactOf(current.adminMemberId) ?: return 0
+            return if (runCatching {
+                    RelaySync.sendGroupCtrl(context, admin, WireExt.GROUP_CTRL_LEAVE, GroupLeave.encode(GroupLeave(current.groupId)))
+                }.getOrDefault(false)) 1 else 0
+        }
+        val (rb, rsig) = try { GroupAdmin.disbandRoster(current) } catch (_: Exception) { return 0 }
+        val notice = GroupRemoved.encode(GroupRemoved(current.groupId, GroupEnd.DISBANDED, rb, rsig))
+        var sent = 0
+        for (m in current.otherMembers()) {
+            val c = contactOf(m.memberIdHex) ?: continue
+            if (runCatching { RelaySync.sendGroupCtrl(context, c, WireExt.GROUP_CTRL_REMOVED, notice) }.getOrDefault(false)) sent++
+        }
+        return sent
     }
 
     // --- interní ---

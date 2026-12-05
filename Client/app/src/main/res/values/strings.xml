@@ -601,7 +601,7 @@
     <string name="group_remove_member">Remove</string>
     <string name="group_remove_member_confirm">Remove %1$s from the group?</string>
     <string name="group_leave">Leave group</string>
-    <string name="group_leave_confirm">Leave this group? Your local copy and history will be deleted.</string>
+    <string name="group_leave_confirm">Leave this group? The others will see that you left. Your local copy and history will be deleted.</string>
     <string name="group_set_photo">Set photo</string>
     <string name="group_remove_photo">Remove photo</string>
     <string name="group_full">The group is full (max %1$d).</string>
@@ -612,6 +612,13 @@
     <string name="group_info_title">Group info</string>
     <string name="group_invite_sent">Invitation sent to %1$s</string>
     <string name="group_invite_failed">Couldn\'t send the invitation. Check the connection and try again.</string>
+    <string name="group_system_you_removed">You were removed from the group</string>
+    <string name="group_system_disbanded">The admin closed this group</string>
+    <string name="group_ended_removed">You\'re no longer a member of this group. You can still read the history.</string>
+    <string name="group_ended_disbanded">The admin closed this group. You can still read the history.</string>
+    <string name="group_delete">Delete group</string>
+    <string name="group_delete_confirm">Delete this group and its history from this device?</string>
+    <string name="group_leave_confirm_admin">You\'re the admin. Leaving closes the group for all members. Your local copy and history will be deleted.</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>
@@ -619,5 +626,5 @@
     <string name="group_open_detail">Group info</string>
     <string name="group_system_joined">%1$s joined</string>
     <string name="group_system_you_joined">You joined</string>
-    <string name="group_system_left">%1$s was removed</string>
+    <string name="group_system_left">%1$s is no longer in the group</string>
 </resources>

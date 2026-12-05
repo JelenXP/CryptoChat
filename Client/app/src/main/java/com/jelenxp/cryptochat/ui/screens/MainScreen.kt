@@ -395,7 +395,7 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
                         groupQuickActions = null
                         navController.navigate("group_detail/${g.groupId}")
                     }
-                    QuickRow(Icons.Default.Delete, stringResource(R.string.group_leave), MaterialTheme.colorScheme.error) {
+                    QuickRow(Icons.Default.Delete, stringResource(if (g.isEnded) R.string.group_delete else R.string.group_leave), MaterialTheme.colorScheme.error) {
                         groupQuickActions = null
                         groupLeaveTarget = g
                     }
@@ -408,11 +408,11 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
     groupLeaveTarget?.let { g ->
         AlertDialog(
             onDismissRequest = { groupLeaveTarget = null },
-            title = { Text(stringResource(R.string.group_leave)) },
-            text = { Text(stringResource(R.string.group_leave_confirm)) },
+            title = { Text(stringResource(if (g.isEnded) R.string.group_delete else R.string.group_leave)) },
+            text = { Text(stringResource(groupLeaveConfirmText(g))) },
             confirmButton = {
                 TextButton(onClick = { groupLeaveTarget = null; groupsViewModel.deleteGroup(g.groupId) }) {
-                    Text(stringResource(R.string.group_leave), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(if (g.isEnded) R.string.group_delete else R.string.group_leave), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = { TextButton(onClick = { groupLeaveTarget = null }) { Text(stringResource(R.string.btn_cancel)) } }
@@ -508,6 +508,10 @@ private fun GroupCard(
                     is MainScreenLogic.GroupSubtitle.Joined ->
                         if (s.you) stringResource(R.string.group_system_you_joined) else stringResource(R.string.group_system_joined, s.name)
                     is MainScreenLogic.GroupSubtitle.Left -> stringResource(R.string.group_system_left, s.name)
+                    is MainScreenLogic.GroupSubtitle.Ended -> stringResource(
+                        if (s.reason == com.jelenxp.cryptochat.chat.GroupEnd.DISBANDED) R.string.group_system_disbanded
+                        else R.string.group_system_you_removed
+                    )
                     is MainScreenLogic.GroupSubtitle.Deleted -> prefixed(s.who, stringResource(R.string.chat_message_deleted))
                     is MainScreenLogic.GroupSubtitle.Last ->
                         prefixed(s.who, if (s.isImage) stringResource(R.string.chat_preview_photo) else s.text)

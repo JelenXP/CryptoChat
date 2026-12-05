@@ -27,7 +27,8 @@ object GroupCtrlReceiver {
                 WireExt.GROUP_CTRL_INVITE -> {
                     val inv = GroupInvite.decode(bytes) ?: return true
                     // Do skupiny, ve které už jsem, se nezve znovu (zbytečná karta/notifikace).
-                    if (GroupStore(context, storageCrypto).getGroup(inv.groupIdHex) != null) return true
+                    // (Skončená skupina - odebrán / zrušena - se počítá jako „nejsem v ní": znovupozvání smí.)
+                    if (GroupStore(context, storageCrypto).getGroup(inv.groupIdHex)?.isEnded == false) return true
                     val saved = GroupInviteStore.save(context, fromContactId, inv)
                     if (saved) runCatching {
                         val name = ContactRepository(context, storageCrypto).getContacts()
@@ -39,6 +40,8 @@ object GroupCtrlReceiver {
                 // Admin dostal pubkeys nováčka → přidej člena a rozešli bundly VŠEM.
                 WireExt.GROUP_CTRL_PUBKEYS -> handlePubkeys(context, fromContactId, bytes, storageCrypto)
                 WireExt.GROUP_CTRL_BUNDLE -> handleBundle(context, fromContactId, bytes, storageCrypto)
+                WireExt.GROUP_CTRL_REMOVED -> handleRemoved(context, bytes, storageCrypto)
+                WireExt.GROUP_CTRL_LEAVE -> handleLeave(context, fromContactId, bytes, storageCrypto)
                 else -> true // neznámý subtype → zahodit
             }
         } catch (_: Exception) {
@@ -56,6 +59,42 @@ object GroupCtrlReceiver {
         val contacts = ContactRepository(context, storageCrypto).getContacts()
         val from = contacts.firstOrNull { it.id == fromContactId } ?: return true
         return GroupActions.onPubkeysReceived(context, from, pubkeys, contacts, storageCrypto)
+    }
+
+    /**
+     * Oznámení o konci členství (odebrán / skupina zrušena) od admina. Platné → skupina
+     * se označí jako skončená + systémový řádek a odznak. Neplatné/staré → ACK (zahodit).
+     */
+    private fun handleRemoved(context: Context, bytes: ByteArray, storageCrypto: StorageCrypto): Boolean {
+        val removed = GroupRemoved.decode(bytes) ?: return true
+        val store = GroupStore(context, storageCrypto)
+        return when (GroupControl.applyRemoved(removed, store)) {
+            GroupControl.ApplyResult.FAILED -> false
+            GroupControl.ApplyResult.APPLIED -> {
+                store.getGroup(removed.groupIdHex)?.let { g ->
+                    GroupSystemEvents.recordEnded(context, g, storageCrypto)
+                    runCatching { GroupUnread.add(context, g.groupId, 1) }
+                }
+                true
+            }
+            else -> true
+        }
+    }
+
+    /**
+     * Admin: člen (z 1:1 kanálu [fromContactId]) oznámil, že skupinu opouští → odeber ho
+     * (rotace GS, ostatní uvidí „X už není ve skupině"). Odesílatele ověřuje vazba
+     * kontakt↔memberId, kterou drží jen admin; cizí kontakt nikoho neodebere.
+     */
+    private fun handleLeave(context: Context, fromContactId: String, bytes: ByteArray, storageCrypto: StorageCrypto): Boolean {
+        val leave = GroupLeave.decode(bytes) ?: return true
+        val group = GroupStore(context, storageCrypto).getGroup(leave.groupIdHex) ?: return true
+        if (!group.amIAdmin || group.isEnded) return true
+        val memberId = GroupAdminState.memberIdForContact(context, group.groupId, fromContactId, storageCrypto) ?: return true
+        if (memberId == group.myMemberId || group.members().none { it.memberIdHex == memberId }) return true
+        val contacts = ContactRepository(context, storageCrypto).getContacts()
+        // Odcházejícímu se oznámení o odebrání neposílá (skupinu už smazal).
+        return GroupActions.removeMember(context, group, memberId, contacts, storageCrypto, notifyRemoved = false)
     }
 
     /** Adoptuje bundle mými skupinovými klíči (stávající člen z [GroupStore], nováček z [GroupJoinStore]). */
@@ -92,6 +131,40 @@ object GroupCtrlReceiver {
             }
             else -> true // STALE/REMOVED/INVALID/NEEDS_KEY → smí se ACKnout (zahodit)
         }
+    }
+}
+
+/**
+ * Oznámení admina bývalému členovi: [reason] ([GroupEnd]) + podepsaný roster nové epochy,
+ * ve kterém už není (bez GS!). Malé, jde tělem 1:1 zprávy.
+ */
+data class GroupRemoved(
+    val groupIdHex: String,
+    val reason: Int,
+    val rosterBytesBase64: String,
+    val rosterSigBase64: String,
+) {
+    companion object {
+        fun encode(r: GroupRemoved): ByteArray {
+            val o = ByteArrayOutputStream()
+            putString(o, r.groupIdHex); putInt(o, r.reason); putString(o, r.rosterBytesBase64); putString(o, r.rosterSigBase64)
+            return o.toByteArray()
+        }
+        fun decode(b: ByteArray): GroupRemoved? = try {
+            val r = CtrlReader(b); val g = r.s(); val reason = r.i(); val rb = r.s(); val sig = r.s()
+            if (!r.end() || g.isEmpty() || rb.isEmpty() || sig.isEmpty()) null else GroupRemoved(g, reason, rb, sig)
+        } catch (_: Exception) { null }
+    }
+}
+
+/** Člen → admin: „opouštím skupinu [groupIdHex]". */
+data class GroupLeave(val groupIdHex: String) {
+    companion object {
+        fun encode(l: GroupLeave): ByteArray = ByteArrayOutputStream().also { putString(it, l.groupIdHex) }.toByteArray()
+        fun decode(b: ByteArray): GroupLeave? = try {
+            val r = CtrlReader(b); val g = r.s()
+            if (!r.end() || g.isEmpty()) null else GroupLeave(g)
+        } catch (_: Exception) { null }
     }
 }
 

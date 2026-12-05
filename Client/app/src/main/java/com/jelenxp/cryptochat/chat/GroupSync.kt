@@ -99,6 +99,8 @@ object GroupSync {
         replyToMsgIdHex: String? = null,
     ): SendResult {
         val group = fresh(context, group)
+        // Skončená skupina (odebrán / zrušena): nikomu nic, zpráva se ani neuloží.
+        if (group.isEnded) return SendResult("", 0, 0)
         val msgId = GroupCrypto.randomMsgId()
         val recipients = group.otherMembers().map { it.memberIdHex }
 
@@ -157,6 +159,7 @@ object GroupSync {
      */
     fun sendReaction(context: Context, group: Group, targetMsgIdHex: String, emoji: String, baseUrl: String, nowMs: Long): Int {
         val group = fresh(context, group)
+        if (group.isEnded) return 0
         repo(context).applyReaction(group.groupId, targetMsgIdHex, group.myMemberId, emoji)
         val recipients = group.otherMembers().map { it.memberIdHex }
         if (recipients.isEmpty()) return 0
@@ -170,6 +173,7 @@ object GroupSync {
      */
     fun sendEdit(context: Context, group: Group, targetMsgIdHex: String, newText: String, baseUrl: String, nowMs: Long): Int {
         val group = fresh(context, group)
+        if (group.isEnded) return 0
         // Když lokální zápis selže, NEVYSÍLEJ — jinak protějšky úpravu aplikují, ale moje
         // kopie zůstane stará = tichý trvalý desync (audit groups-6). Jako send() pro nové zprávy.
         if (repo(context).applyEdit(group.groupId, targetMsgIdHex, newText, nowMs, null) != GroupChatRepository.MutationResult.UPDATED) return 0
@@ -186,6 +190,7 @@ object GroupSync {
      */
     fun sendDeleteForEveryone(context: Context, group: Group, targetMsgIdHex: String, baseUrl: String, nowMs: Long): Int {
         val group = fresh(context, group)
+        if (group.isEnded) return 0
         // Selhal-li lokální zápis náhrobku, NEVYSÍLEJ (stejná logika jako sendEdit; audit groups-6).
         if (repo(context).deleteForBoth(group.groupId, targetMsgIdHex, null) != GroupChatRepository.MutationResult.UPDATED) return 0
         val recipients = group.otherMembers().map { it.memberIdHex }
@@ -211,6 +216,7 @@ object GroupSync {
     /** Přepošle nedoručenou zprávu příjemcům, kteří ji ještě nepotvrdili (pending). */
     fun resend(context: Context, group: Group, msgIdHex: String, baseUrl: String, nowMs: Long): Int {
         val group = fresh(context, group)
+        if (group.isEnded) return 0
         val msg = repo(context).getMessages(group.groupId).firstOrNull { it.outgoing && it.msgIdHex == msgIdHex } ?: return 0
         if (msg.deleted) return 0 // náhrobek se nepřeposílá (audit groups-5)
         if (msg.pendingRecipients.isEmpty()) return 0
@@ -271,6 +277,8 @@ object GroupSync {
     private enum class Outcome { HANDLED, QUARANTINED, FAILED_WRITE }
 
     fun poll(context: Context, group: Group, baseUrl: String, nowMs: Long, waitSeconds: Int): PollResult {
+        // Skončená skupina se nepolluje (nikdo mi už neposílá; šetří Tor i baterii).
+        if (group.isEnded) return PollResult(0, 0, reachable = true)
         val gid = group.groupId
         var received = 0
         var failed = 0

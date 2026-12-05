@@ -51,6 +51,29 @@ object GroupSystemEvents {
         }
     }
 
+    /** Prefix msgId systémového řádku „moje členství skončilo" (důvod a epocha následují). */
+    const val ENDED_PREFIX = "sys:end:"
+
+    /**
+     * Zapíše „Byli jste odebráni" / „Skupina byla zrušena" (podle [Group.endedReason]).
+     * Odesílatel řádku = já; důvod je v deterministickém msgId (dedup při opakování).
+     */
+    fun recordEnded(context: Context, group: Group, crypto: StorageCrypto = KeystoreStorageCrypto) {
+        if (!group.isEnded) return
+        append(
+            GroupChatRepository(context, crypto), group.groupId,
+            "$ENDED_PREFIX${group.endedReason}:${group.groupEpoch}", group.myMemberId, "",
+            GroupChatMessage.Kind.SYSTEM_LEAVE, System.currentTimeMillis(),
+        )
+    }
+
+    /** Důvod konce z mého systémového řádku, nebo null (jiný řádek). Pro UI. */
+    fun endedReasonOf(message: GroupChatMessage, myMemberId: String): Int? {
+        if (message.kind != GroupChatMessage.Kind.SYSTEM_LEAVE || message.senderMemberIdHex != myMemberId) return null
+        if (!message.msgIdHex.startsWith(ENDED_PREFIX)) return null
+        return message.msgIdHex.removePrefix(ENDED_PREFIX).substringBefore(':').toIntOrNull()
+    }
+
     private fun append(repo: GroupChatRepository, groupId: String, msgId: String, subjectMemberId: String, name: String, kind: GroupChatMessage.Kind, now: Long) {
         repo.appendIfAbsent(
             groupId,

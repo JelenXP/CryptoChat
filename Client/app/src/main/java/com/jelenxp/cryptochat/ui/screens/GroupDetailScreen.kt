@@ -135,7 +135,7 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.weight(1f)
                     )
-                    if (group.amIAdmin) {
+                    if (group.amIAdmin && !group.isEnded) {
                         OutlinedButton(onClick = { showAddDialog = true }) {
                             Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.padding(end = 6.dp))
                             Text(stringResource(R.string.group_add_member))
@@ -153,7 +153,7 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
                     displayName = names[member.memberIdHex] ?: member.displayName,
                     isAdmin = member.memberIdHex == group.adminMemberId,
                     isMe = member.memberIdHex == group.myMemberId,
-                    canRemove = group.amIAdmin && member.memberIdHex != group.myMemberId && member.memberIdHex != group.adminMemberId,
+                    canRemove = group.amIAdmin && !group.isEnded && member.memberIdHex != group.myMemberId && member.memberIdHex != group.adminMemberId,
                     onRemove = { removeTarget = member }
                 )
             }
@@ -167,7 +167,7 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
                         contentColor = MaterialTheme.colorScheme.onErrorContainer
                     )
                 ) {
-                    Text(stringResource(R.string.group_leave))
+                    Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave))
                 }
             }
         }
@@ -231,14 +231,14 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
     if (showLeaveDialog) {
         AlertDialog(
             onDismissRequest = { showLeaveDialog = false },
-            title = { Text(stringResource(R.string.group_leave)) },
-            text = { Text(stringResource(R.string.group_leave_confirm)) },
+            title = { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) },
+            text = { Text(stringResource(groupLeaveConfirmText(group))) },
             confirmButton = {
                 TextButton(onClick = {
                     showLeaveDialog = false
                     groupsVm.deleteGroup(groupId)
                     navController.popBackStack("main", inclusive = false)
-                }) { Text(stringResource(R.string.group_leave)) }
+                }) { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) }
             },
             dismissButton = { TextButton(onClick = { showLeaveDialog = false }) { Text(stringResource(android.R.string.cancel)) } }
         )

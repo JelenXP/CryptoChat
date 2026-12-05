@@ -284,7 +284,8 @@ class TorForegroundService : Service() {
 
         // Skupiny: stejná reconciliace jako u kontaktů (spusť chybějící, zruš smyčky
         // smazaných skupin, restartuj při rotaci GS/epochy/memberId).
-        val groups = GroupStore(ctx).getGroups()
+        // Skončené skupiny (odebrán / zrušena) se nepollují.
+        val groups = GroupStore(ctx).getGroups().filter { !it.isEnded }
         val liveGroupIds = groups.map { it.groupId }.toSet()
         groupJobs.keys.toList().forEach { id ->
             if (id !in liveGroupIds) {

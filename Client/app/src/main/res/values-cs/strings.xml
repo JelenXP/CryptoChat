@@ -601,7 +601,7 @@
     <string name="group_remove_member">Odebrat</string>
     <string name="group_remove_member_confirm">Odebrat %1$s ze skupiny?</string>
     <string name="group_leave">Opustit skupinu</string>
-    <string name="group_leave_confirm">Opustit skupinu? Místní kopie i historie se smažou.</string>
+    <string name="group_leave_confirm">Opustit skupinu? Ostatní uvidí, že jste odešli. Místní kopie i historie se smažou.</string>
     <string name="group_set_photo">Nastavit fotku</string>
     <string name="group_remove_photo">Odebrat fotku</string>
     <string name="group_full">Skupina je plná (max %1$d).</string>
@@ -612,6 +612,13 @@
     <string name="group_info_title">Informace o skupině</string>
     <string name="group_invite_sent">Pozvánka odeslána: %1$s</string>
     <string name="group_invite_failed">Pozvánku se nepodařilo odeslat. Zkontrolujte připojení a zkuste to znovu.</string>
+    <string name="group_system_you_removed">Byli jste ze skupiny odebráni</string>
+    <string name="group_system_disbanded">Správce skupinu zrušil</string>
+    <string name="group_ended_removed">Už nejste členem této skupiny. Historii si můžete dál číst.</string>
+    <string name="group_ended_disbanded">Správce skupinu zrušil. Historii si můžete dál číst.</string>
+    <string name="group_delete">Smazat skupinu</string>
+    <string name="group_delete_confirm">Smazat skupinu i její historii z tohoto zařízení?</string>
+    <string name="group_leave_confirm_admin">Jste správce. Odchodem skupinu zrušíte pro všechny členy. Místní kopie i historie se smažou.</string>
     <string name="group_invite_accept">Přijmout</string>
     <string name="group_invite_joining">Připojuji do skupiny…</string>
     <string name="group_your_name_prompt">Zvolte své jméno ve skupině</string>
@@ -619,5 +626,5 @@
     <string name="group_open_detail">Detail skupiny</string>
     <string name="group_system_joined">%1$s se připojil(a)</string>
     <string name="group_system_you_joined">Připojili jste se</string>
-    <string name="group_system_left">%1$s byl(a) odebrán(a)</string>
+    <string name="group_system_left">%1$s už není ve skupině</string>
 </resources>

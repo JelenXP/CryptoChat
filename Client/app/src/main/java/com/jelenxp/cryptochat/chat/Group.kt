@@ -34,7 +34,16 @@ data class Group(
     val mySealPublicKeyBase64: String,
     /** Všechna kdy přidělená memberId (i odebraná) — nikdy se nerecyklují. */
     val usedMemberIds: Set<String>,
+    /**
+     * Skupina skončila (pro mě): [GroupEnd.REMOVED] = admin mě odebral, [GroupEnd.DISBANDED]
+     * = admin skupinu zrušil. Historie zůstává ke čtení, ale nepolluje se a nedá se psát.
+     * [GroupEnd.NONE] = aktivní. Nový balík (znovupřidání) ho vrátí na NONE.
+     */
+    val endedReason: Int = GroupEnd.NONE,
 ) {
+    /** Skončila skupina (odebrání / zrušení)? */
+    val isEnded: Boolean get() = endedReason != GroupEnd.NONE
+
     /** Rozparsovaný roster, nebo null když je uložený byte-obraz poškozený. */
     fun roster(): GroupRoster.Roster? = GroupRoster.decode(Base64Util.decode(rosterBytesBase64))
 
@@ -47,4 +56,11 @@ data class Group(
     /** Ed25519 veřejný klíč člena podle memberId (pro ověření podpisu jeho zpráv). */
     fun memberSignKey(memberIdHex: String): String? =
         members().firstOrNull { it.memberIdHex == memberIdHex }?.ed25519PublicKeyBase64
+}
+
+/** Důvod konce skupiny ([Group.endedReason]); hodnoty jsou i v drátové zprávě - nerecyklovat. */
+object GroupEnd {
+    const val NONE = 0
+    const val REMOVED = 1
+    const val DISBANDED = 2
 }

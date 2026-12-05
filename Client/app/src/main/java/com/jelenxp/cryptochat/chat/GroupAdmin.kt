@@ -131,6 +131,21 @@ object GroupAdmin {
         return Result(newGroup, rb, rsig, bundles)
     }
 
+    /**
+     * Podepsaný roster pro ZRUŠENÍ skupiny: nová epocha, jen admin, závazek na čerstvý
+     * (nikomu neposlaný) GS. Členové ho dostanou v [GroupRemoved] jako důkaz, že je
+     * skupina od admina zrušená. Vrací (rosterBytesBase64, rosterSigBase64).
+     */
+    fun disbandRoster(group: Group): Pair<String, String> {
+        require(group.amIAdmin) { "Zrušit skupinu smí jen admin." }
+        val roster = group.roster() ?: error("Poškozený roster.")
+        val newEpoch = group.groupEpoch + 1
+        val onlyMe = roster.members.filter { it.memberIdHex == group.myMemberId }
+        val newRoster = roster.copy(groupEpoch = newEpoch, gsCommit = GroupCrypto.gsCommit(randomGs(), group.groupId, newEpoch), members = onlyMe)
+        val rb = Base64Util.encode(GroupRoster.encode(newRoster))
+        return rb to GroupRoster.sign(newRoster, group.mySignPrivateKeyBase64)
+    }
+
     private fun payload(groupId: String, epoch: Long, gs: String, adminPub: String, assignedMemberId: String?) =
         GroupKeyPayload(groupId, epoch, gs, GroupCrypto.gsCommit(gs, groupId, epoch), adminPub, assignedMemberId)
 }

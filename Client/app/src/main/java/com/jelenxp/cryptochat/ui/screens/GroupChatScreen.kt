@@ -564,7 +564,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                 onClick = { menuOpen = false; navController.navigate("group_detail/$groupId") }
                             )
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.group_leave)) },
+                                text = { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) },
                                 onClick = { menuOpen = false; showLeaveDialog = true }
                             )
                         }
@@ -647,7 +647,21 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                 }
             }
 
-            if (!searchMode) {
+            if (group.isEnded) {
+                // Skončená skupina: místo psaní vysvětlení (historie zůstává ke čtení).
+                Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        stringResource(
+                            if (group.endedReason == com.jelenxp.cryptochat.chat.GroupEnd.DISBANDED) R.string.group_ended_disbanded
+                            else R.string.group_ended_removed
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(16.dp)
+                    )
+                }
+            } else if (!searchMode) {
                 // Nad vstupem: náhled ÚPRAVY (přednost) nebo ODPOVĚDI — sdílené s 1:1.
                 if (editing != null) {
                     EditPreviewBar(summary = editing!!.text, onCancel = { cancelEditing() })
@@ -710,14 +724,14 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     if (showLeaveDialog) {
         AlertDialog(
             onDismissRequest = { showLeaveDialog = false },
-            title = { Text(stringResource(R.string.group_leave)) },
-            text = { Text(stringResource(R.string.group_leave_confirm)) },
+            title = { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) },
+            text = { Text(stringResource(groupLeaveConfirmText(group))) },
             confirmButton = {
                 TextButton(onClick = {
                     showLeaveDialog = false
                     groupsViewModel.deleteGroup(groupId)
                     navController.popBackStack()
-                }) { Text(stringResource(R.string.group_leave)) }
+                }) { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) }
             },
             dismissButton = { TextButton(onClick = { showLeaveDialog = false }) { Text(stringResource(android.R.string.cancel)) } }
         )
@@ -968,7 +982,10 @@ private fun GroupChatMessage.Status.toBubbleStatus(): BubbleStatus = when (this)
  */
 @Composable
 private fun GroupSystemRow(message: GroupChatMessage, myMemberId: String) {
+    val endedReason = com.jelenxp.cryptochat.chat.GroupSystemEvents.endedReasonOf(message, myMemberId)
     val text = when {
+        endedReason == com.jelenxp.cryptochat.chat.GroupEnd.DISBANDED -> stringResource(R.string.group_system_disbanded)
+        endedReason != null -> stringResource(R.string.group_system_you_removed)
         message.kind == GroupChatMessage.Kind.SYSTEM_JOIN && message.senderMemberIdHex == myMemberId ->
             stringResource(R.string.group_system_you_joined)
         message.kind == GroupChatMessage.Kind.SYSTEM_JOIN ->
