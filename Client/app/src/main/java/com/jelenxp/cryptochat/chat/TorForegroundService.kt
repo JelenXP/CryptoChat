@@ -598,8 +598,11 @@ class TorForegroundService : Service() {
                         val lines = GroupNotifyLogic.unreadLines(after, GroupUnread.get(ctx, gid))
                         val names = GroupMemberNames.resolvedNames(ctx, group)
                         val myName = group.members().firstOrNull { it.memberIdHex == group.myMemberId }?.displayName
-                        val mentioned = myName != null && unseen.any { GroupMentions.mentionsMe(it.text, listOf(myName)) }
-                        ChatNotifications.notifyGroupMessage(ctx, gid, group.name, lines, names, mentioned)
+                        // „Pro mě" = @zmínka nebo odpověď na mou zprávu - prorazí ztlumení
+                        // úrovně EXCEPT_MENTIONS (rozhoduje GroupNotifyLogic.shouldNotify).
+                        val forMe = GroupNotifyLogic.mentionsMe(unseen, myName) ||
+                            GroupNotifyLogic.repliesToMe(unseen, after)
+                        ChatNotifications.notifyGroupMessage(ctx, gid, group.name, lines, names, forMe)
                     }
                 }
                 if (result.failed > 0) {

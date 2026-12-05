@@ -625,6 +625,10 @@
     <string name="group_delivery_delivered">Delivered</string>
     <string name="group_delivery_pending">Waiting</string>
     <string name="group_delivery_left">Left the group</string>
+    <string name="mute_level_label">What to mute</string>
+    <string name="mute_level_except_mentions">Everything except mentions and replies to me</string>
+    <string name="mute_level_all">Everything</string>
+    <string name="mute_duration_label">For how long</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>

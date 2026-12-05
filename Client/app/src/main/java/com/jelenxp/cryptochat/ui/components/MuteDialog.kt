@@ -2,6 +2,19 @@ package com.jelenxp.cryptochat.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -36,11 +49,59 @@ internal val MUTE_OPTIONS: List<Pair<Int, Long?>> = listOf(
  */
 @Composable
 fun MuteDurationDialog(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+    MuteDialogContent(levelChoice = false, initialLevel = MuteStore.Level.EXCEPT_MENTIONS,
+        onPick = { until, _ -> onPick(until) }, onDismiss = onDismiss)
+}
+
+/**
+ * Varianta pro skupiny: nad délkou ještě volba, CO ztlumit ([MuteStore.Level]) -
+ * vše, nebo vše kromě @zmínek a odpovědí na mé zprávy (výchozí).
+ */
+@Composable
+fun GroupMuteDialog(
+    initialLevel: MuteStore.Level,
+    onPick: (until: Long, level: MuteStore.Level) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MuteDialogContent(levelChoice = true, initialLevel = initialLevel, onPick = onPick, onDismiss = onDismiss)
+}
+
+@Composable
+private fun MuteDialogContent(
+    levelChoice: Boolean,
+    initialLevel: MuteStore.Level,
+    onPick: (Long, MuteStore.Level) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var level by remember { mutableStateOf(initialLevel) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.mute_dialog_title)) },
         text = {
             Column {
+                if (levelChoice) {
+                    SectionLabel(R.string.mute_level_label)
+                    Column(Modifier.selectableGroup()) {
+                        MUTE_LEVEL_OPTIONS.forEach { (labelRes, option) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .selectable(selected = level == option, role = Role.RadioButton) { level = option }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                RadioButton(selected = level == option, onClick = null)
+                                Text(
+                                    stringResource(labelRes),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(start = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                    SectionLabel(R.string.mute_duration_label)
+                }
                 MUTE_OPTIONS.forEach { (labelRes, durationMs) ->
                     Text(
                         text = stringResource(labelRes),
@@ -48,7 +109,7 @@ fun MuteDurationDialog(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                onPick(MuteStore.untilFor(System.currentTimeMillis(), durationMs))
+                                onPick(MuteStore.untilFor(System.currentTimeMillis(), durationMs), level)
                             }
                             .padding(vertical = 14.dp)
                     )
@@ -59,3 +120,19 @@ fun MuteDurationDialog(onPick: (Long) -> Unit, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.btn_cancel)) } }
     )
 }
+
+@Composable
+private fun SectionLabel(res: Int) {
+    Text(
+        stringResource(res),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+    Spacer(Modifier.height(4.dp))
+}
+
+/** Volby úrovně ztlumení skupiny, výchozí první. */
+internal val MUTE_LEVEL_OPTIONS: List<Pair<Int, MuteStore.Level>> = listOf(
+    R.string.mute_level_except_mentions to MuteStore.Level.EXCEPT_MENTIONS,
+    R.string.mute_level_all to MuteStore.Level.ALL,
+)

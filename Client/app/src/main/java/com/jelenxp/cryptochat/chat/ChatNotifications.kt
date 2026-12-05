@@ -191,13 +191,15 @@ object ChatNotifications {
         groupName: String,
         unseen: List<GroupChatMessage>,
         memberNames: Map<String, String>,
-        /** Některá nová zpráva mě @zmiňuje → upozorni i ve ztlumené skupině (jako běžné messengery). */
-        mentioned: Boolean = false,
+        /** Některá nová zpráva mě @zmiňuje nebo odpovídá na mou zprávu (viz [GroupNotifyLogic.shouldNotify]). */
+        forMe: Boolean = false,
     ) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled() || unseen.isEmpty()) return
         // Ztlumená skupina: zprávy se přijmou a počítají jako nepřečtené, jen bez notifikace.
-        if (!mentioned && MuteStore.isMuted(context, GroupUnread.chatKey(groupId))) return
+        // Úroveň ztlumení rozhodne, jestli @zmínka / odpověď ztlumení prorazí.
+        val key = GroupUnread.chatKey(groupId)
+        if (!GroupNotifyLogic.shouldNotify(MuteStore.isMuted(context, key), MuteStore.level(context, key), forMe)) return
         val ctx = local(context)
         val open = PendingIntent.getActivity(
             context, groupId.hashCode(),

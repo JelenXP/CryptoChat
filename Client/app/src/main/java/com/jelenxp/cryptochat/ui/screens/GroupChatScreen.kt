@@ -14,7 +14,7 @@ import androidx.compose.material.icons.filled.Groups
 import com.jelenxp.cryptochat.chat.MuteStore
 import com.jelenxp.cryptochat.chat.DraftStore
 import com.jelenxp.cryptochat.chat.GroupUnread
-import com.jelenxp.cryptochat.ui.components.MuteDurationDialog
+import com.jelenxp.cryptochat.ui.components.GroupMuteDialog
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -195,6 +195,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     // Čas poslední zprávy, kterou uživatel viděl u dna → počet nových pod skokem na konec.
     var seenUpTo by remember { mutableStateOf(Long.MAX_VALUE) }
     var mutedUntil by remember { mutableStateOf<Long?>(null) }
+    var muteLevel by remember { mutableStateOf(MuteStore.Level.EXCEPT_MENTIONS) }
     var showMuteDialog by remember { mutableStateOf(false) }
 
     val messageFailed = stringResource(R.string.chat_message_failed)
@@ -207,6 +208,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         if (draft.isNotEmpty() && input.isEmpty() && !userTouchedInput) input = draft
         draftLoaded = true
         mutedUntil = withContext(Dispatchers.IO) { MuteStore.mutedUntil(ctx, chatKey) }
+        muteLevel = withContext(Dispatchers.IO) { MuteStore.level(ctx, chatKey) }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
@@ -742,11 +744,13 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     }
 
     if (showMuteDialog) {
-        MuteDurationDialog(
-            onPick = { until ->
+        GroupMuteDialog(
+            initialLevel = muteLevel,
+            onPick = { until, level ->
                 showMuteDialog = false
+                muteLevel = level
                 scope.launch {
-                    withContext(Dispatchers.IO) { MuteStore.mute(ctx, chatKey, until) }
+                    withContext(Dispatchers.IO) { MuteStore.mute(ctx, chatKey, until, level) }
                     mutedUntil = until
                 }
             },

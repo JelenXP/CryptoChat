@@ -27,6 +27,30 @@ object MuteStore {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun key(contactId: String) = "mute_$contactId"
+    private fun levelKey(contactId: String) = "mutelvl_$contactId"
+
+    /**
+     * Co všechno ztlumení potlačí (jen skupiny - v 1:1 je každá zpráva „pro mě").
+     * Hodnota [code] se ukládá do prefs; čísla se NEmění ani nerecyklují.
+     */
+    enum class Level(val code: Int) {
+        /** Ticho úplně, i když mě někdo zmíní nebo mi odpoví. */
+        ALL(1),
+        /** Výchozí: upozorni jen na @zmínku nebo odpověď na mou zprávu. */
+        EXCEPT_MENTIONS(0);
+
+        companion object {
+            /** Neznámý/chybějící kód → výchozí [EXCEPT_MENTIONS] (bezpečnější: nic důležitého neutichne). */
+            fun fromCode(code: Int): Level = values().firstOrNull { it.code == code } ?: EXCEPT_MENTIONS
+        }
+    }
+
+    /** Úroveň ztlumení; bez záznamu [Level.EXCEPT_MENTIONS]. */
+    fun level(context: Context, contactId: String): Level = try {
+        Level.fromCode(prefs(context).getInt(levelKey(contactId), Level.EXCEPT_MENTIONS.code))
+    } catch (e: Exception) {
+        Level.EXCEPT_MENTIONS
+    }
 
     /**
      * Do kdy je kontakt ztlumený (epoch ms), [INDEFINITE] pro „dokud nezruším",
@@ -47,9 +71,11 @@ object MuteStore {
         isMutedAt(mutedUntil(context, contactId), System.currentTimeMillis())
 
     /** Ztlumí kontakt do času [until] (nebo [INDEFINITE]). */
-    fun mute(context: Context, contactId: String, until: Long) {
+    fun mute(context: Context, contactId: String, until: Long, level: Level? = null) {
         try {
-            prefs(context).edit().putLong(key(contactId), until).apply()
+            val e = prefs(context).edit().putLong(key(contactId), until)
+            if (level != null) e.putInt(levelKey(contactId), level.code)
+            e.apply()
         } catch (e: Exception) {
             Log.w(TAG, "Uložení ztlumení selhalo", e)
         }
@@ -58,7 +84,7 @@ object MuteStore {
     /** Zruší ztlumení kontaktu. */
     fun unmute(context: Context, contactId: String) {
         try {
-            prefs(context).edit().remove(key(contactId)).apply()
+            prefs(context).edit().remove(key(contactId)).remove(levelKey(contactId)).apply()
         } catch (e: Exception) {
             Log.w(TAG, "Zrušení ztlumení selhalo", e)
         }
