@@ -1,5 +1,6 @@
 package com.jelenxp.cryptochat.ui.screens
 
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.luminance
@@ -446,6 +447,27 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         if (uri != null) sendImage(uri)
     }
 
+    // Fotoaparát (jako 1:1). rememberSaveable: systém může při focení proces zabít a bez
+    // uložení by se pořízená fotka po návratu tiše zahodila.
+    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val u = cameraUri
+        if (ok && u != null) sendImage(u)
+    }
+    fun launchCamera() {
+        val u = com.jelenxp.cryptochat.ui.util.AvatarStore.newCameraOutputUri(ctx) ?: return
+        cameraUri = u
+        cameraLauncher.launch(u)
+    }
+    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera()
+    }
+    fun onCameraClick() {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA)
+            == android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) launchCamera() else cameraPermLauncher.launch(android.Manifest.permission.CAMERA)
+    }
+
     // Systémové zpět postupně zavírá režimy (hledání → úprava → výběr → odpověď), jako 1:1.
     BackHandler(enabled = searchMode || editing != null || selectedIds.isNotEmpty() || replyTo != null) {
         when {
@@ -649,6 +671,11 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                     Icon(Icons.Default.AddPhotoAlternate, contentDescription = stringResource(R.string.content_desc_attach))
                                 }
                                 DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.attach_camera)) },
+                                        leadingIcon = { Icon(Icons.Default.PhotoCamera, contentDescription = null) },
+                                        onClick = { attachMenu = false; onCameraClick() }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.attach_gallery)) },
                                         leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
