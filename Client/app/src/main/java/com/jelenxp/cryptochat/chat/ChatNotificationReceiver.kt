@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import com.jelenxp.cryptochat.data.ContactRepository
+import com.jelenxp.cryptochat.data.SettingsRepository
 import com.jelenxp.cryptochat.diagnostics.DiagnosticsLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,12 +27,17 @@ import kotlinx.coroutines.launch
 class ChatNotificationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: return
         val action = intent.action ?: return
         // Text z inline odpovědi vytáhni TEĎ (v onReceive), ne až v korutině -
         // results z intentu se musí přečíst dřív, než se intent recykluje.
         val replyText = RemoteInput.getResultsFromIntent(intent)
             ?.getCharSequence(KEY_REPLY)?.toString()?.trim()
+        if (action == ACTION_GROUP_REPLY || action == ACTION_GROUP_LIKE) {
+            val groupId = intent.getStringExtra(EXTRA_GROUP_ID) ?: return
+            handleGroup(context.applicationContext, action, groupId, replyText)
+            return
+        }
+        val contactId = intent.getStringExtra(EXTRA_CONTACT_ID) ?: return
 
         val appContext = context.applicationContext
         val pending = goAsync()
@@ -65,7 +71,41 @@ class ChatNotificationReceiver : BroadcastReceiver() {
         }
     }
 
+    /**
+     * Totéž pro SKUPINU: odpověď = obyčejná skupinová zpráva všem, 👍 = reakce na poslední
+     * příchozí zprávu ([GroupNotifyLogic.likeTarget]). Skončená skupina nic nepošle (stráž
+     * v [GroupSync]). Pak přečteno + notifikace pryč.
+     */
+    private fun handleGroup(appContext: Context, action: String, groupId: String, replyText: String?) {
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val group = GroupStore(appContext).getGroup(groupId) ?: return@launch
+                val url = SettingsRepository(appContext).getRelayUrl()
+                val now = System.currentTimeMillis()
+                when (action) {
+                    ACTION_GROUP_REPLY -> if (!replyText.isNullOrEmpty()) {
+                        GroupSync.sendText(appContext, group, replyText, url, now)
+                    }
+                    ACTION_GROUP_LIKE -> {
+                        val target = GroupNotifyLogic.likeTarget(GroupChatRepository(appContext).getMessages(groupId))
+                        if (target != null) GroupSync.sendReaction(appContext, group, target.msgIdHex, LIKE_EMOJI, url, now)
+                    }
+                }
+                GroupUnread.markRead(appContext, groupId)
+                ChatNotifications.cancelGroupMessage(appContext, groupId)
+            } catch (e: Exception) {
+                DiagnosticsLog.warn(TAG, "akce skupinové notifikace selhala (${e.javaClass.simpleName})")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
     companion object {
+        const val ACTION_GROUP_REPLY = "com.jelenxp.cryptochat.action.NOTIF_GROUP_REPLY"
+        const val ACTION_GROUP_LIKE = "com.jelenxp.cryptochat.action.NOTIF_GROUP_LIKE"
+        const val EXTRA_GROUP_ID = "group_id"
         const val ACTION_REPLY = "com.jelenxp.cryptochat.action.NOTIF_REPLY"
         const val ACTION_LIKE = "com.jelenxp.cryptochat.action.NOTIF_LIKE"
         const val EXTRA_CONTACT_ID = "contact_id"

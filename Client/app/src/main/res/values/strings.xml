@@ -619,6 +619,12 @@
     <string name="group_delete">Delete group</string>
     <string name="group_delete_confirm">Delete this group and its history from this device?</string>
     <string name="group_leave_confirm_admin">You\'re the admin. Leaving closes the group for all members. Your local copy and history will be deleted.</string>
+    <string name="group_delivery_info">Delivery info</string>
+    <string name="group_delivery_title">Delivered to %1$d of %2$d</string>
+    <string name="group_delivery_nobody">Nobody else is in the group.</string>
+    <string name="group_delivery_delivered">Delivered</string>
+    <string name="group_delivery_pending">Waiting</string>
+    <string name="group_delivery_left">Left the group</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>

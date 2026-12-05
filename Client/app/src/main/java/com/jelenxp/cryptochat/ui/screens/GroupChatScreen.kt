@@ -186,6 +186,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     var searchQuery by remember { mutableStateOf("") }
     var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<List<GroupChatMessage>?>(null) }
+    var deliveryInfoFor by remember { mutableStateOf<String?>(null) } // msgId zprávy s otevřeným info o doručení
     var stickToBottom by rememberSaveable { mutableStateOf(true) } // přežije rotaci/proces (jako 1:1)
     // Nepřečtené v okamžiku otevření → čára „Nové zprávy" (jako 1:1).
     var unreadAtOpen by remember { mutableStateOf(0) }
@@ -495,7 +496,10 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                     onReply = { cancelEditing(); single?.let { replyTo = it }; selectedIds = emptySet(); searchMode = false; searchQuery = "" },
                     onEdit = { single?.let { startEditing(it) } },
                     onCopy = { copySelected() },
-                    onDelete = { pendingDelete = selectedMsgs; selectedIds = emptySet() }
+                    onDelete = { pendingDelete = selectedMsgs; selectedIds = emptySet() },
+                    onInfo = if (single != null && single.outgoing && !single.deleted) {
+                        { deliveryInfoFor = single.msgIdHex; selectedIds = emptySet() }
+                    } else null
                 )
                 searchMode -> SearchTopBar(searchQuery, { searchQuery = it }, { searchMode = false; searchQuery = "" })
                 else -> TopAppBar(
@@ -745,6 +749,50 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
             onDeleteForMe = { pendingDelete = null; deleteForMe(toDelete) },
             onDismiss = { pendingDelete = null }
         )
+    }
+
+    // Komu moje zpráva došla („doručeno 3 z 5" + seznam členů). Data se čtou živě z
+    // `messages`, takže se dialog sám aktualizuje, jak přicházejí doručenky.
+    deliveryInfoFor?.let { mid ->
+        val msg = messages.firstOrNull { it.outgoing && it.msgIdHex == mid }
+        if (msg == null) {
+            deliveryInfoFor = null
+        } else {
+            val info = GroupChatScreenLogic.deliveryInfo(msg, group.otherMembers().map { it.memberIdHex }.toSet(), names)
+            AlertDialog(
+                onDismissRequest = { deliveryInfoFor = null },
+                title = { Text(stringResource(R.string.group_delivery_title, info.delivered, info.total)) },
+                text = {
+                    if (info.rows.isEmpty()) {
+                        Text(stringResource(R.string.group_delivery_nobody))
+                    } else androidx.compose.foundation.lazy.LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(info.rows, key = { it.memberIdHex }) { row ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SenderAvatar(row.name.ifEmpty { "?" }, senderColorFor(row.memberIdHex))
+                                Text(
+                                    row.name.ifEmpty { stringResource(R.string.group_reply_member) },
+                                    modifier = Modifier.weight(1f).padding(start = 10.dp),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    stringResource(
+                                        when (row.state) {
+                                            GroupChatScreenLogic.Delivery.DELIVERED -> R.string.group_delivery_delivered
+                                            GroupChatScreenLogic.Delivery.PENDING -> R.string.group_delivery_pending
+                                            GroupChatScreenLogic.Delivery.LEFT -> R.string.group_delivery_left
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (row.state == GroupChatScreenLogic.Delivery.DELIVERED) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { deliveryInfoFor = null }) { Text(stringResource(android.R.string.ok)) } }
+            )
+        }
     }
 
     // Plný emoji picker pro reakci (otevřený z „+" v paletě) — stejná komponenta jako 1:1.

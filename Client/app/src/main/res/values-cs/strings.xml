@@ -619,6 +619,12 @@
     <string name="group_delete">Smazat skupinu</string>
     <string name="group_delete_confirm">Smazat skupinu i její historii z tohoto zařízení?</string>
     <string name="group_leave_confirm_admin">Jste správce. Odchodem skupinu zrušíte pro všechny členy. Místní kopie i historie se smažou.</string>
+    <string name="group_delivery_info">Informace o doručení</string>
+    <string name="group_delivery_title">Doručeno %1$d z %2$d</string>
+    <string name="group_delivery_nobody">Ve skupině nikdo další není.</string>
+    <string name="group_delivery_delivered">Doručeno</string>
+    <string name="group_delivery_pending">Čeká se</string>
+    <string name="group_delivery_left">Už není ve skupině</string>
     <string name="group_invite_accept">Přijmout</string>
     <string name="group_invite_joining">Připojuji do skupiny…</string>
     <string name="group_your_name_prompt">Zvolte své jméno ve skupině</string>

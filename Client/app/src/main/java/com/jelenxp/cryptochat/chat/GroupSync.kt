@@ -129,7 +129,7 @@ object GroupSync {
         // nebyla (trvalý desync + falešný `sent>0`).
         if (repo(context).appendIfAbsent(
                 group.groupId,
-                GroupChatMessage(msgId, null, text, nowMs, GroupChatMessage.Status.SENDING, chatKind, mediaPath, recipients.toSet(), replyToMsgIdHex = replyToMsgIdHex)
+                GroupChatMessage(msgId, null, text, nowMs, GroupChatMessage.Status.SENDING, chatKind, mediaPath, recipients.toSet(), replyToMsgIdHex = replyToMsgIdHex, recipients = recipients.toSet())
             ) == GroupChatRepository.AppendResult.FAILED
         ) {
             return SendResult(msgId, 0, recipients.size)

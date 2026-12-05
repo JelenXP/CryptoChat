@@ -1,5 +1,6 @@
 package com.jelenxp.cryptochat.ui.screens
 
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -64,6 +65,8 @@ internal fun SelectionTopBar(
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    /** Info o doručení (jen skupina, jedna moje zpráva); null = tlačítko se neukáže. */
+    onInfo: (() -> Unit)? = null,
 ) {
     TopAppBar(
         title = { Text(stringResource(R.string.chat_selection_count, count)) },
@@ -81,6 +84,9 @@ internal fun SelectionTopBar(
             }
             if (canCopy) IconButton(onClick = onCopy) {
                 Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.chat_action_copy))
+            }
+            if (onInfo != null) IconButton(onClick = onInfo) {
+                Icon(Icons.Outlined.Info, contentDescription = stringResource(R.string.group_delivery_info))
             }
             IconButton(onClick = onDelete) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = stringResource(R.string.chat_action_delete))

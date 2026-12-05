@@ -237,6 +237,7 @@ class GroupChatRepository(
         m.replyToMsgIdHex?.let { put("reply", it) } // jen u odpovědí → staré záznamy beze změny
         m.editedAt?.let { put("ed", it) }            // jen u upravených
         if (m.deleted) put("del", true)              // jen u náhrobků
+        if (m.recipients.isNotEmpty()) put("rcpt", JSONArray(m.recipients.toList())) // jen odchozí
     }
 
     private fun fromJson(o: JSONObject): GroupChatMessage? {
@@ -262,6 +263,7 @@ class GroupChatRepository(
             replyToMsgIdHex = if (o.has("reply")) o.optString("reply") else null,
             editedAt = if (o.has("ed")) o.optLong("ed") else null,
             deleted = o.optBoolean("del", false),
+            recipients = o.optJSONArray("rcpt")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.optString(it) } } ?: emptySet(),
         )
     }
 

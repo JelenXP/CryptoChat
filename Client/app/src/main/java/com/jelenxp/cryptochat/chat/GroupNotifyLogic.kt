@@ -36,4 +36,11 @@ object GroupNotifyLogic {
         return history.filter { !it.outgoing && !it.isSystem && !it.deleted }
             .takeLast(unreadCount.coerceAtMost(MAX_NOTIFICATION_LINES))
     }
+
+    /**
+     * Na kterou zprávu navěsit 👍 z notifikace: poslední PŘÍCHOZÍ, ne systémová, ne smazaná.
+     * Null = není na co (tlačítko se nenabídne).
+     */
+    fun likeTarget(history: List<GroupChatMessage>): GroupChatMessage? =
+        history.lastOrNull { !it.outgoing && !it.isSystem && !it.deleted }
 }

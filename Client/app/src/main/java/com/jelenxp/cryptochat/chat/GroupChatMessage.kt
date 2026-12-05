@@ -32,6 +32,12 @@ data class GroupChatMessage(
     val editedAt: Long? = null,
     /** Náhrobek: smazaná pro všechny (nebo u mě) — vykreslí se jako šedé „Smazáno" (jako 1:1). */
     val deleted: Boolean = false,
+    /**
+     * U ODCHOZÍ zprávy: komu se při odeslání posílala (memberId). Spolu s
+     * [pendingRecipients] dává „doručeno 3 z 5". Prázdné = starší záznam (před touto
+     * evidencí) — info o doručení se pak dopočítá z aktuálního rosteru.
+     */
+    val recipients: Set<String> = emptySet(),
 ) {
     /** Odchozí = poslal jsem já. Systémové zprávy odchozí NEJSOU (nemají stav). */
     val outgoing: Boolean get() = senderMemberIdHex == null && !isSystem

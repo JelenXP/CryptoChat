@@ -98,6 +98,35 @@ object GroupChatScreenLogic {
      * Kolik PŘÍCHOZÍCH (nesystémových) zpráv je novějších než [seenUpTo] — počet na
      * tlačítku „skočit na konec", když uživatel odroloval nahoru (jako 1:1).
      */
+    /** Stav doručení zprávy jednomu členovi. */
+    enum class Delivery { DELIVERED, PENDING, LEFT }
+
+    data class DeliveryRow(val memberIdHex: String, val name: String, val state: Delivery)
+
+    /** Přehled doručení MOJÍ zprávy: řádky po členech + „doručeno [delivered] z [total]". */
+    data class DeliveryInfo(val rows: List<DeliveryRow>, val delivered: Int, val total: Int)
+
+    /**
+     * Komu moje zpráva došla. Příjemci = ti, komu se při odeslání posílala ([GroupChatMessage.recipients]);
+     * u starších záznamů bez evidence se odhadnou z aktuálních členů + nepotvrzených.
+     * Kdo mezitím ze skupiny odešel/byl odebrán, je LEFT a do „z N" se nepočítá (jeho
+     * doručenka už nepřijde — resend ho vyřadí z pending, takže by jinak vypadal jako doručený).
+     * Pořadí: nepotvrzení, doručení, odešlí; uvnitř podle jména.
+     */
+    fun deliveryInfo(message: GroupChatMessage, currentOthers: Set<String>, names: Map<String, String>): DeliveryInfo {
+        val recipients = message.recipients.ifEmpty { currentOthers + message.pendingRecipients }
+        val rows = recipients.map { id ->
+            val state = when {
+                id !in currentOthers -> Delivery.LEFT
+                id in message.pendingRecipients -> Delivery.PENDING
+                else -> Delivery.DELIVERED
+            }
+            DeliveryRow(id, names[id] ?: "", state)
+        }.sortedWith(compareBy({ it.state != Delivery.PENDING }, { it.state == Delivery.LEFT }, { it.name.lowercase() }))
+        val counted = rows.filter { it.state != Delivery.LEFT }
+        return DeliveryInfo(rows, counted.count { it.state == Delivery.DELIVERED }, counted.size)
+    }
+
     fun newIncomingSince(messages: List<GroupChatMessage>, seenUpTo: Long): Int =
         messages.count { !it.outgoing && !it.isSystem && it.timestamp > seenUpTo }
 

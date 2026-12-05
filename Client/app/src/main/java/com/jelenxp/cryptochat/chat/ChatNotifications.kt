@@ -182,8 +182,8 @@ object ChatNotifications {
      * jménem odesílatele ([memberNames]: memberId→jméno z rosteru). Klepnutí otevře
      * skupinu. Vlastní ID pásmo ([NotificationIds.groupMessage]), takže nepřepíše 1:1.
      *
-     * Zatím bez inline odpovědi/reakce (ty potřebují skupinovou odesílací cestu
-     * z receiveru — doplní se později); obsah je jen lokální, nikam se neposílá.
+     * Tlačítka Odpovědět (inline) a 👍 obsluhuje [ChatNotificationReceiver] přes
+     * skupinovou odesílací cestu ([GroupSync]); obsah notifikace je jen lokální.
      */
     fun notifyGroupMessage(
         context: Context,
@@ -222,6 +222,9 @@ object ChatNotifications {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(open)
+        // Odpovědět / 👍 přímo z notifikace (jako 1:1). 👍 jen když je na co ho navěsit.
+        builder.addAction(groupReplyAction(ctx, groupId))
+        if (GroupNotifyLogic.likeTarget(unseen) != null) builder.addAction(groupLikeAction(ctx, groupId))
         try {
             nm.notify(NotificationIds.groupMessage(groupId), builder.build())
         } catch (e: SecurityException) {
@@ -318,6 +321,31 @@ object ChatNotifications {
         return NotificationCompat.Action.Builder(
             0, context.getString(R.string.notif_action_like), pi
         ).build()
+    }
+
+    private fun groupReplyAction(context: Context, groupId: String): NotificationCompat.Action {
+        val intent = Intent(context, ChatNotificationReceiver::class.java)
+            .setAction(ChatNotificationReceiver.ACTION_GROUP_REPLY)
+            .putExtra(ChatNotificationReceiver.EXTRA_GROUP_ID, groupId)
+        val pi = PendingIntent.getBroadcast(
+            context, ("greply:$groupId").hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag()
+        )
+        val remoteInput = RemoteInput.Builder(ChatNotificationReceiver.KEY_REPLY)
+            .setLabel(context.getString(R.string.notif_reply_hint))
+            .build()
+        return NotificationCompat.Action.Builder(0, context.getString(R.string.notif_action_reply), pi)
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(false)
+            .build()
+    }
+
+    private fun groupLikeAction(context: Context, groupId: String): NotificationCompat.Action {
+        val intent = Intent(context, ChatNotificationReceiver::class.java)
+            .setAction(ChatNotificationReceiver.ACTION_GROUP_LIKE)
+            .putExtra(ChatNotificationReceiver.EXTRA_GROUP_ID, groupId)
+        val pi = PendingIntent.getBroadcast(context, ("glike:$groupId").hashCode(), intent, pendingFlags())
+        return NotificationCompat.Action.Builder(0, context.getString(R.string.notif_action_like), pi).build()
     }
 
     /** MUTABLE flag pro RemoteInput; na < S se mutabilita řeší absencí IMMUTABLE. */
