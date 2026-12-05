@@ -1804,7 +1804,11 @@ internal fun HighlightedText(
     style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyLarge,
     maxLines: Int = Int.MAX_VALUE,
     overflow: TextOverflow = TextOverflow.Clip,
-    format: Boolean = false
+    format: Boolean = false,
+    /** Jména, jejichž „@jméno" se zvýrazní jako zmínka (skupiny; 1:1 prázdné). */
+    mentionNames: Collection<String> = emptyList(),
+    /** Moje jména - zmínka MĚ dostane výraznější podklad. */
+    myNames: Collection<String> = emptyList(),
 ) {
     // Režim hledání (neprázdný dotaz): syrový text + zvýraznění výskytů, ale BEZ
     // formátování - indexy zvýraznění míří do syrového textu se značkami, míchat
@@ -1827,13 +1831,20 @@ internal fun HighlightedText(
     // značky se skryjí. Jen pro text zprávy ([format] = true) - u názvu souboru
     // by odstranění znaků vypadalo jako přejmenování.
     val parsed = if (format) MessageFormat.parse(text) else null
-    if (parsed == null || parsed.spans.isEmpty()) {
+    val plain = parsed?.plain ?: text
+    // Zmínky se hledají ve ZOBRAZENÉM textu (po odstranění formátovacích značek).
+    val mentions = if (mentionNames.isEmpty()) emptyList() else com.jelenxp.cryptochat.chat.GroupMentions.find(plain, mentionNames + myNames)
+    val mine = if (mentions.isEmpty() || myNames.isEmpty()) emptyList() else com.jelenxp.cryptochat.chat.GroupMentions.find(plain, myNames)
+    if ((parsed == null || parsed.spans.isEmpty()) && mentions.isEmpty()) {
         Text(text, color = color, style = style, maxLines = maxLines, overflow = overflow)
         return
     }
+    val mentionColor = MaterialTheme.colorScheme.primary
     val annotated = buildAnnotatedString {
-        append(parsed.plain)
-        parsed.spans.forEach { s -> addStyle(spanStyleFor(s.style), s.start, s.end) }
+        append(plain)
+        parsed?.spans?.forEach { s -> addStyle(spanStyleFor(s.style), s.start, s.end) }
+        mentions.forEach { r -> addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = mentionColor), r.first, r.last + 1) }
+        mine.forEach { r -> addStyle(SpanStyle(background = mentionColor.copy(alpha = 0.18f)), r.first, r.last + 1) }
     }
     Text(annotated, color = color, style = style, maxLines = maxLines, overflow = overflow)
 }

@@ -597,7 +597,9 @@ class TorForegroundService : Service() {
                         // jinak by každá nová zpráva přepsala předchozí řádky.
                         val lines = GroupNotifyLogic.unreadLines(after, GroupUnread.get(ctx, gid))
                         val names = GroupMemberNames.resolvedNames(ctx, group)
-                        ChatNotifications.notifyGroupMessage(ctx, gid, group.name, lines, names)
+                        val myName = group.members().firstOrNull { it.memberIdHex == group.myMemberId }?.displayName
+                        val mentioned = myName != null && unseen.any { GroupMentions.mentionsMe(it.text, listOf(myName)) }
+                        ChatNotifications.notifyGroupMessage(ctx, gid, group.name, lines, names, mentioned)
                     }
                 }
                 if (result.failed > 0) {

@@ -1,5 +1,7 @@
 package com.jelenxp.cryptochat.ui.screens
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
@@ -479,6 +481,17 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         }
     }
 
+    // @zmínky: vkládá se ROSTER jméno (vidí ho všichni stejně), zvýrazňují se roster i lokální jména.
+    val rosterNames = remember(group.rosterBytesBase64) { group.otherMembers().map { it.displayName }.filter { it.isNotBlank() } }
+    val mentionNames = remember(rosterNames, names) { (rosterNames + names.values).distinct() }
+    val myMentionNames = remember(group.rosterBytesBase64) {
+        listOfNotNull(group.members().firstOrNull { it.memberIdHex == group.myMemberId }?.displayName?.takeIf { it.isNotBlank() })
+    }
+    val mentionQuery = if (editing == null) com.jelenxp.cryptochat.chat.GroupMentions.pendingQuery(input) else null
+    val mentionSuggestions = remember(mentionQuery, rosterNames) {
+        mentionQuery?.let { com.jelenxp.cryptochat.chat.GroupMentions.suggestions(it, rosterNames) } ?: emptyList()
+    }
+
     val selectedMsgs = messages.filter { it.msgIdHex in selectedIds }
     val single = selectedMsgs.singleOrNull()
 
@@ -634,7 +647,9 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                             onTapInSelection = { selectedIds = GroupChatScreenLogic.toggleSelection(selectedIds, m.msgIdHex) },
                                             onDismissReactions = { selectedIds = emptySet() },
                                             onRetry = { retry(m) },
-                                            onImageClick = { m.mediaPath?.let { fullscreenImagePath = it } }
+                                            onImageClick = { m.mediaPath?.let { fullscreenImagePath = it } },
+                                            mentionNames = mentionNames,
+                                            myNames = myMentionNames
                                         )
                                     }
                                 }
@@ -673,6 +688,20 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                     val author = if (r.outgoing) stringResource(R.string.chat_reply_you)
                     else r.senderMemberIdHex?.let { names[it] } ?: stringResource(R.string.group_reply_member)
                     ReplyPreviewBar(author = author, summary = groupQuotedSummary(r), onCancel = { replyTo = null })
+                }
+                // Našeptávač @zmínek nad vstupem (klepnutí doplní „@Jméno ").
+                if (mentionSuggestions.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        mentionSuggestions.forEach { name ->
+                            androidx.compose.material3.SuggestionChip(
+                                onClick = { input = com.jelenxp.cryptochat.chat.GroupMentions.complete(input, name) },
+                                label = { Text("@$name") }
+                            )
+                        }
+                    }
                 }
                 // Vstupní řádek — sdílený rám; skupina zatím dodá jen galerii (a jen mimo úpravu).
                 MessageComposerRow(
@@ -840,6 +869,8 @@ private fun GroupMessageBubble(
     onDismissReactions: () -> Unit,
     onRetry: () -> Unit,
     onImageClick: () -> Unit,
+    mentionNames: Collection<String> = emptyList(),
+    myNames: Collection<String> = emptyList(),
 ) {
     val outgoing = message.outgoing
     val deleted = message.deleted
@@ -940,7 +971,9 @@ private fun GroupMessageBubble(
                         { onReact(ChatScreenLogic.doubleTapReaction(myReaction) ?: "") }
                     } else null,
                     onImageClick = onImageClick,
-                    onRetry = onRetry
+                    onRetry = onRetry,
+                    mentionNames = mentionNames,
+                    myNames = myNames
                 )
                 if (showReactionPicker && !deleted) {
                     Popup(

@@ -204,6 +204,9 @@ internal fun ChatBubbleContent(
     onDoubleTap: (() -> Unit)? = null,
     onImageClick: (() -> Unit)? = null,
     onRetry: () -> Unit = {},
+    /** @zmínky (jen skupina): jména ke zvýraznění a moje jména (výraznější). */
+    mentionNames: Collection<String> = emptyList(),
+    myNames: Collection<String> = emptyList(),
 ) {
     val outAccent = LocalDesign.current.accent
     // Smazaná zpráva je vždy neutrální šedá (i moje odchozí), ať „Deleted" čte jako
@@ -267,7 +270,10 @@ internal fun ChatBubbleContent(
         } else {
             if (quoted != null) quoted(accent, textColor)
             if (media != null) media(textColor)
-            else HighlightedText(text = text, query = highlightQuery, color = textColor, format = true)
+            else HighlightedText(
+                text = text, query = highlightQuery, color = textColor, format = true,
+                mentionNames = mentionNames, myNames = myNames
+            )
             Row(
                 modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
