@@ -180,6 +180,12 @@ class TorForegroundService : Service() {
         if (syncStarted) return
         syncStarted = true
         DiagnosticsLog.log(TAG, "služba na pozadí spuštěna, startuji synchronizaci")
+        // Změna skupin (připojení, nový člen, rotace epochy, smazání) → hned přenačti
+        // smyčky skupin. Dřív se čekalo na tik hlídače (120 s) a nově připojená skupina
+        // se do té doby nepollovala (audit skupin, chyba 2). wake je CONFLATED.
+        scope.launch {
+            GroupStore.version.collect { wake.trySend(Unit) }
+        }
         scope.launch {
             // Úklid nedokončených přenosů běží VEDLE (vlastní launch), NE před
             // smyčkami: dešifruje celou historii všech kontaktů přes Keystore, a
@@ -557,9 +563,9 @@ class TorForegroundService : Service() {
      * [GroupSync.PollResult] vrací jen počet, ne zprávy. Notifikace se nepošle pro
      * právě otevřenou skupinu ([ActiveChat.currentGroupId]).
      */
-    private suspend fun groupSyncLoop(group: Group) {
+    private suspend fun groupSyncLoop(initial: Group) {
         val ctx = this@TorForegroundService
-        val gid = group.groupId
+        val gid = initial.groupId
         val repo = GroupChatRepository(ctx)
         var backoff = BACKOFF_START_MS
         var failStreak = 0
@@ -569,6 +575,11 @@ class TorForegroundService : Service() {
                 delay(30_000)
                 continue
             }
+            // ČERSTVÝ stav skupiny v každém cyklu: roster (podpisové klíče nováčků) a
+            // epocha se mění za běhu. Se snímkem ze startu smyčky by zprávy nového člena
+            // končily v karanténě, dokud hlídač smyčku nerestartuje (audit skupin, chyba 2).
+            // Skupina zmizela (opuštěna/smazána) → smyčka končí.
+            val group = GroupStore(ctx).getGroup(gid) ?: return
             try {
                 val pollStart = System.currentTimeMillis()
                 // Snímek historie PŘED pollem - co po pollu přibude (příchozí, klíč
@@ -578,7 +589,7 @@ class TorForegroundService : Service() {
                 if (result.received > 0 && ActiveChat.currentGroupId != gid) {
                     // Čerstvá skupina (jméno + roster pro jména odesílatelů) z úložiště -
                     // rotace/přejmenování smyčku nerestartuje kvůli jménu.
-                    val fresh = GroupStore(ctx).getGroup(gid) ?: group
+                    val fresh = group
                     val names = fresh.members().associate { it.memberIdHex to it.displayName }
                     val unseen = GroupNotifyLogic.newIncoming(before, repo.getMessages(gid))
                     if (unseen.isNotEmpty()) {

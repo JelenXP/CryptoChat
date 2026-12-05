@@ -76,6 +76,15 @@ object GroupSync {
 
     private fun repo(context: Context) = GroupChatRepository(context, storageCrypto)
 
+    /**
+     * Nejčerstvější uložený stav skupiny (roster, epocha), nebo předaný snímek, když
+     * v úložišti není / nejde přečíst. Odesílání NESMÍ věřit snímku volajícího: UI drží
+     * skupinu z doby otevření obrazovky, a když se mezitím někdo připojil, zpráva se
+     * poslala „nikomu" a označila jako SENT — nováček ji nikdy nedostal (audit skupin, chyba 1).
+     */
+    internal fun fresh(context: Context, group: Group): Group =
+        runCatching { GroupStore(context, storageCrypto).getGroup(group.groupId) }.getOrNull() ?: group
+
     // --- odesílání ---
 
     fun sendText(context: Context, group: Group, text: String, baseUrl: String, nowMs: Long, replyToMsgIdHex: String? = null): SendResult =
@@ -89,6 +98,7 @@ object GroupSync {
         mediaPath: String?, chatKind: GroupChatMessage.Kind, baseUrl: String, nowMs: Long,
         replyToMsgIdHex: String? = null,
     ): SendResult {
+        val group = fresh(context, group)
         val msgId = GroupCrypto.randomMsgId()
         val recipients = group.otherMembers().map { it.memberIdHex }
 
@@ -132,9 +142,11 @@ object GroupSync {
         }
         // Solo skupina (jen já) nemá komu poslat → rovnou SENT, jinak by zpráva navždy
         // visela na SENDING (nález v3.2 A10). U ostatních jen když se KAŽDÝ put povedl.
-        if (failed == 0) {
-            repo(context).setStatus(group.groupId, msgId, GroupChatMessage.Status.SENT)
-        }
+        // Nikomu se to nepovedlo (relay nedostupný) → FAILED, ať uživatel vidí chybu a
+        // tlačítko „zkusit znovu" (dřív zpráva visela na SENDING bez zpětné vazby, audit
+        // skupin chyba 4). Částečné selhání zůstává SENDING a dorovná ho flushOutbox.
+        val status = GroupSendLogic.statusAfterFanout(sent, failed)
+        if (status != GroupChatMessage.Status.SENDING) repo(context).setStatus(group.groupId, msgId, status)
         return SendResult(msgId, sent, failed)
     }
 
@@ -144,6 +156,7 @@ object GroupSync {
      * má vlastní čerstvý `msgId` (kvůli replay dedupu blobu); cíl je uvnitř dat. Best-effort.
      */
     fun sendReaction(context: Context, group: Group, targetMsgIdHex: String, emoji: String, baseUrl: String, nowMs: Long): Int {
+        val group = fresh(context, group)
         repo(context).applyReaction(group.groupId, targetMsgIdHex, group.myMemberId, emoji)
         val recipients = group.otherMembers().map { it.memberIdHex }
         if (recipients.isEmpty()) return 0
@@ -156,6 +169,7 @@ object GroupSync {
      * `sender=null`) a rozešle všem jako [GroupEnvelope.KIND_EDIT]. Best-effort. (Jako 1:1 sendEdit.)
      */
     fun sendEdit(context: Context, group: Group, targetMsgIdHex: String, newText: String, baseUrl: String, nowMs: Long): Int {
+        val group = fresh(context, group)
         // Když lokální zápis selže, NEVYSÍLEJ — jinak protějšky úpravu aplikují, ale moje
         // kopie zůstane stará = tichý trvalý desync (audit groups-6). Jako send() pro nové zprávy.
         if (repo(context).applyEdit(group.groupId, targetMsgIdHex, newText, nowMs, null) != GroupChatRepository.MutationResult.UPDATED) return 0
@@ -171,6 +185,7 @@ object GroupSync {
      * sendDeleteForEveryone — u protějšku, který to neumí přečíst, degraduje na „smazat u mě".)
      */
     fun sendDeleteForEveryone(context: Context, group: Group, targetMsgIdHex: String, baseUrl: String, nowMs: Long): Int {
+        val group = fresh(context, group)
         // Selhal-li lokální zápis náhrobku, NEVYSÍLEJ (stejná logika jako sendEdit; audit groups-6).
         if (repo(context).deleteForBoth(group.groupId, targetMsgIdHex, null) != GroupChatRepository.MutationResult.UPDATED) return 0
         val recipients = group.otherMembers().map { it.memberIdHex }
@@ -195,6 +210,7 @@ object GroupSync {
 
     /** Přepošle nedoručenou zprávu příjemcům, kteří ji ještě nepotvrdili (pending). */
     fun resend(context: Context, group: Group, msgIdHex: String, baseUrl: String, nowMs: Long): Int {
+        val group = fresh(context, group)
         val msg = repo(context).getMessages(group.groupId).firstOrNull { it.outgoing && it.msgIdHex == msgIdHex } ?: return 0
         if (msg.deleted) return 0 // náhrobek se nepřeposílá (audit groups-5)
         if (msg.pendingRecipients.isEmpty()) return 0
@@ -224,6 +240,10 @@ object GroupSync {
             val blob = GroupEnvelope.seal(kind, data, msg.timestamp, msgNo, msgIdHex, msgKey, group.mySignPrivateKeyBase64, group.myMemberId, epoch, group.groupId, r, msg.replyToMsgIdHex)
             if (transport.put(baseUrl, GroupCrypto.inboxId(group.gsBase64, group.groupId, r, day), blob)) sent++
         }
+        // Výsledek přeposlání promítni do stavu (DELIVERED setStatus nikdy neshodí):
+        // vše prošlo → SENT, nic neprošlo → FAILED (tlačítko „zkusit znovu"), částečně → beze změny.
+        val status = GroupSendLogic.statusAfterFanout(sent, targets.size - sent)
+        if (status != GroupChatMessage.Status.SENDING) repo(context).setStatus(group.groupId, msgIdHex, status)
         return sent
     }
 

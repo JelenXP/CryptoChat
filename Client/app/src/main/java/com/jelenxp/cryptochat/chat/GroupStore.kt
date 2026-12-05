@@ -88,6 +88,7 @@ class GroupStore(
                 return false
             }
             cache = groups
+            _version.value = _version.value + 1 // probuď posluchače (služba, seznam, otevřená skupina)
             true
         } catch (_: Exception) {
             // Zápis selhal (plný disk / Keystore) — zahoď cache, ať nemaskuje disk.
@@ -148,6 +149,16 @@ class GroupStore(
 
         @Volatile
         private var cache: List<Group>? = null
+
+        private val _version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+        /**
+         * Počítadlo ÚSPĚŠNÝCH zápisů skupin (vytvoření, připojení, změna rosteru/epochy,
+         * smazání). Posluchači podle něj přenačtou stav HNED místo čekání na tik hlídače
+         * nebo návrat na obrazovku — dřív se nová skupina neobjevila v seznamu a služba
+         * ji začala pollovat až za ~2 min (audit skupin, chyby 2 a 3).
+         */
+        val version: kotlinx.coroutines.flow.StateFlow<Long> = _version
 
         /** Jen pro testy: zahodí paměťovou cache, ať další čtení jde z disku. */
         internal fun clearCacheForTest() {

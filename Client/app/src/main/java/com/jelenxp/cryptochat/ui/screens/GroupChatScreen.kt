@@ -169,6 +169,8 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     var pendingDelete by remember { mutableStateOf<List<GroupChatMessage>?>(null) }
     var stickToBottom by rememberSaveable { mutableStateOf(true) } // přežije rotaci/proces (jako 1:1)
 
+    val messageFailed = stringResource(R.string.chat_message_failed)
+    val imageFailed = stringResource(R.string.chat_image_failed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -214,6 +216,13 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             ActiveChat.currentGroupId = groupId
             ChatNotifications.cancelGroupMessage(ctx, groupId)
+            // Příjem dělá JEN služba - zajisti, že běží a hned rozjede smyčku téhle skupiny
+            // (jako 1:1; dřív skupina sama službu nebudila, audit skupin bod 16).
+            val urls = SettingsRepository(ctx).getRelayUrls()
+            if (com.jelenxp.cryptochat.chat.TorManager.anyOnion(urls)) {
+                withContext(Dispatchers.IO) { com.jelenxp.cryptochat.chat.TorController.ensureStarted(ctx) }
+            }
+            com.jelenxp.cryptochat.chat.TorForegroundService.ensureRunning(ctx)
             try {
                 while (true) {
                     val snapshot = withContext(Dispatchers.IO) {
@@ -290,8 +299,9 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         replyTo = null // optimisticky zavři náhled odpovědi
         scope.launch {
             val url = SettingsRepository(ctx).getRelayUrl()
-            withContext(Dispatchers.IO) { GroupSync.sendText(ctx, group, text, url, System.currentTimeMillis(), reply) }
+            val r = withContext(Dispatchers.IO) { GroupSync.sendText(ctx, group, text, url, System.currentTimeMillis(), reply) }
             reload()
+            if (r.sent == 0 && r.failed > 0) Toast.makeText(ctx, messageFailed, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -351,13 +361,18 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         val reply = replyTo?.msgIdHex
         replyTo = null
         scope.launch {
-            val jpeg = withContext(Dispatchers.IO) { ChatMediaStore.compress(ctx, uri) } ?: return@launch
+            val jpeg = withContext(Dispatchers.IO) { ChatMediaStore.compress(ctx, uri) }
+            if (jpeg == null) { // dřív tiché selhání - uživatel nevěděl, proč se fotka neposlala
+                Toast.makeText(ctx, imageFailed, Toast.LENGTH_LONG).show()
+                return@launch
+            }
             val url = SettingsRepository(ctx).getRelayUrl()
-            withContext(Dispatchers.IO) {
+            val r = withContext(Dispatchers.IO) {
                 val path = GroupMediaStore.save(ctx, groupId, jpeg)
                 GroupSync.sendImage(ctx, group, jpeg, path, url, System.currentTimeMillis(), reply)
             }
             reload()
+            if (r.sent == 0 && r.failed > 0) Toast.makeText(ctx, messageFailed, Toast.LENGTH_LONG).show()
         }
     }
 

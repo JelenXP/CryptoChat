@@ -36,6 +36,14 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
     private val _groups = MutableStateFlow(store.getGroups())
     val groups: StateFlow<List<Group>> = _groups.asStateFlow()
 
+    init {
+        // Každá změna skupin (i ta ze služby na pozadí - přijatá pozvánka, nový člen)
+        // se hned promítne do seznamu, ne až po návratu na obrazovku.
+        viewModelScope.launch {
+            GroupStore.version.collect { refresh() }
+        }
+    }
+
     fun refresh() {
         viewModelScope.launch {
             _groups.value = withContext(Dispatchers.IO) { store.getGroups() }
