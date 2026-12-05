@@ -38,8 +38,8 @@ object MediaVault {
     private const val TMP_SUFFIX = ".vtmp"
     private const val STALE_TMP_MS = 60 * 60 * 1000L
 
-    /** Adresáře s médii (relativně k `filesDir`), které se šifrují a migrují. */
-    val MEDIA_DIRS = listOf("chat_media", "media_tmp", "group_media")
+    /** Adresáře s médii (relativně k `filesDir`), které se šifrují a migrují (vč. profilových fotek). */
+    val MEDIA_DIRS = listOf("chat_media", "media_tmp", "group_media", "avatars")
 
     /** Šev pro testy; `null` = stejné at-rest šifrování jako historie ([RelaySync.storageCrypto]). */
     @Volatile

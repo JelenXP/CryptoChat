@@ -43,10 +43,12 @@ object AvatarStore {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             deleteAvatars(context, contactId)
             val file = File(dir, "${safeId(contactId)}_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(file).use { out ->
+            // At rest šifrovaně (jako média chatu, MediaVault) - fotka kontaktu je citlivá.
+            val jpeg = java.io.ByteArrayOutputStream().also { out ->
                 rotated.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            }
+            }.toByteArray()
             rotated.recycle()
+            com.jelenxp.cryptochat.chat.MediaVault.writeBytes(context, file, jpeg)
             file.absolutePath
         } catch (e: Throwable) {
             Log.e(TAG, "Uložení fotky se nepovedlo (${e.javaClass.simpleName})")
@@ -63,7 +65,7 @@ object AvatarStore {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             deleteAvatars(context, contactId)
             val file = File(dir, "${safeId(contactId)}_${System.currentTimeMillis()}.jpg")
-            file.writeBytes(bytes)
+            com.jelenxp.cryptochat.chat.MediaVault.writeBytes(context, file, bytes) // at rest šifrovaně
             file.absolutePath
         } catch (e: Throwable) {
             Log.e(TAG, "Uložení fotky ze zálohy se nepovedlo (${e.javaClass.simpleName})")
@@ -96,7 +98,7 @@ object AvatarStore {
         return try {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             val file = File(dir, "${safeId(contactId)}_${System.currentTimeMillis()}.jpg")
-            file.writeBytes(bytes)
+            com.jelenxp.cryptochat.chat.MediaVault.writeBytes(context, file, bytes) // at rest šifrovaně
             file.absolutePath
         } catch (e: Throwable) {
             Log.e(TAG, "Zápis fotky se nepovedl (${e.javaClass.simpleName})")

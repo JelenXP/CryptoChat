@@ -65,10 +65,9 @@ object ContactBackup {
 
             // Profilová fotka jako base64 bajty (cesta je na každém zařízení jiná).
             c.avatarPath?.let { path ->
-                runCatching {
-                    val f = File(path)
-                    if (f.isFile) obj.put("avatar", encoder.encodeToString(f.readBytes()))
-                }
+                // At rest šifrovaná (MediaVault) - do zálohy jde otevřený obsah (záloha má vlastní heslo).
+                com.jelenxp.cryptochat.chat.MediaVault.readBytes(context, path)
+                    ?.let { obj.put("avatar", encoder.encodeToString(it)) }
             }
 
             // Historie chatu.

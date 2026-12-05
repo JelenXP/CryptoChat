@@ -31,18 +31,25 @@ fun sampleSizeFor(srcWidth: Int, srcHeight: Int, reqPx: Int): Int {
 
 /**
  * Načte obrázek ze souboru podvzorkovaný tak, aby nebyl větší než ~[reqPx] px.
+ * Soubor může být at rest šifrovaný ([com.jelenxp.cryptochat.chat.MediaVault]) -
+ * dekóduje se z dešifrujícího proudu; legacy otevřený soubor se čte přímo.
  * Vrací `null` při jakémkoli problému (neexistuje, poškozený, málo paměti) -
  * chytá [Throwable], takže ani [OutOfMemoryError] neshodí appku.
  */
 fun decodeSampledFile(path: String, reqPx: Int): Bitmap? {
     return try {
+        val file = java.io.File(path)
+        val ctx = com.jelenxp.cryptochat.chat.MediaVault.context()
+        val open: () -> java.io.InputStream? =
+            if (ctx != null) { { com.jelenxp.cryptochat.chat.MediaVault.openRead(ctx, file) } }
+            else { { if (file.isFile) file.inputStream().buffered() else null } }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
+        open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, reqPx)
         }
-        BitmapFactory.decodeFile(path, opts)
+        open()?.use { BitmapFactory.decodeStream(it, null, opts) }
     } catch (e: Throwable) {
         null
     }
