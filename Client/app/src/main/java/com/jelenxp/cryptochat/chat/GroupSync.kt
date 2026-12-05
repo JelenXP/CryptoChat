@@ -63,6 +63,16 @@ object GroupSync {
      */
     data class PollResult(val received: Int, val failed: Int, val reachable: Boolean = false)
 
+    /**
+     * Kdy se která zpráva (`groupId:msgId`) naposledy automaticky přeposílala — rozestupy
+     * resendů ([GroupSendLogic.resendDue]). Jen v paměti: po restartu procesu se nanejvýš
+     * jednou přepošle navíc, což je levnější než další perzistence.
+     */
+    private val lastResendAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Jen pro testy. */
+    internal fun resetResendStateForTests() = lastResendAt.clear()
+
     /** Per-skupina: den, pro který se naposledy kontrolovala VČEREJŠÍ schránka (gate baterie). */
     private val lastPrevInboxCheck = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -268,7 +278,13 @@ object GroupSync {
                 (now - it.timestamp) in (RESEND_MIN_AGE_MS + 1) until RESEND_MAX_AGE_MS
         }
         var resent = 0
-        for (m in stuck) resent += resend(context, group, m.msgIdHex, baseUrl, now)
+        for (m in stuck) {
+            val key = group.groupId + ":" + m.msgIdHex
+            val last = lastResendAt[key]
+            if (!GroupSendLogic.resendDue(now - m.timestamp, last?.let { now - it }, RESEND_MIN_AGE_MS)) continue
+            lastResendAt[key] = now
+            resent += resend(context, group, m.msgIdHex, baseUrl, now)
+        }
         return resent
     }
 
