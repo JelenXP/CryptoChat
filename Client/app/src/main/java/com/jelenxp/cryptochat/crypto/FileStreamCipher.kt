@@ -148,6 +148,83 @@ object FileStreamCipher {
         return metadata ?: throw IOException("Chybí metadata souboru.")
     }
 
+    /** Začíná [header] magickými bajty tohoto formátu? (Rozliší šifrovaný soubor od legacy otevřeného.) */
+    fun hasMagic(header: ByteArray): Boolean =
+        header.size >= MAGIC.size && header.copyOf(MAGIC.size).contentEquals(MAGIC)
+
+    /**
+     * Dešifrující **čtecí** proud nad formátem z [encrypt] — na rozdíl od [decrypt]
+     * (který tlačí do výstupu) se z něj dá číst postupně, takže jde přímo do
+     * `BitmapFactory.decodeStream` nebo do posílání po kouscích a v paměti je jen
+     * jeden rámec. Metadatový rámec 0 se přeskočí.
+     *
+     * Hlavička se ověří HNED (špatný magic/verze → [IOException] už tady). Poškozený
+     * rámec, špatný klíč nebo useknutí (chybí rámec „poslední") se projeví jako
+     * [IOException] při čtení — nikdy se nevydá neověřený bajt.
+     */
+    fun openDecrypting(input: InputStream, key: SecretKey): InputStream {
+        val magic = ByteArray(4)
+        readFully(input, magic)
+        if (!magic.contentEquals(MAGIC)) throw IOException("Není to zašifrovaný soubor CryptoChat.")
+        val version = input.read()
+        if (version != VERSION && version != VERSION_LEGACY) throw IOException("Nepodporovaná verze souboru.")
+        val baseNonce = ByteArray(if (version == VERSION) BASE_NONCE_LEN else BASE_NONCE_LEN_LEGACY)
+        readFully(input, baseNonce)
+        return FrameDecryptingStream(input, key, baseNonce)
+    }
+
+    private class FrameDecryptingStream(
+        private val input: InputStream,
+        private val key: SecretKey,
+        private val baseNonce: ByteArray,
+    ) : InputStream() {
+        private var counter = 0
+        private var sawLast = false
+        private var buf = ByteArray(0)
+        private var pos = 0
+
+        /** Načte další datový rámec do [buf]; false = řádný konec (po rámci „poslední"). */
+        private fun fill(): Boolean {
+            while (pos >= buf.size) {
+                if (sawLast) return false
+                val lenField = readIntOrEof(input) ?: throw IOException("Soubor je neúplný (chybí konec).")
+                val isLast = (lenField and LAST_FLAG) != 0
+                val len = lenField and LEN_MASK
+                if (len !in 1..(FRAME_SIZE + 64)) throw IOException("Poškozený rámec.")
+                val ct = ByteArray(len)
+                readFully(input, ct)
+                val plain = try {
+                    decryptFrame(key, baseNonce, counter, isLast, ct)
+                } catch (e: java.security.GeneralSecurityException) {
+                    throw IOException("Rámec neprošel ověřením.", e)
+                }
+                val isMeta = counter == 0
+                counter++
+                if (isLast) sawLast = true
+                if (!isMeta) { buf = plain; pos = 0 }
+            }
+            return true
+        }
+
+        override fun read(): Int {
+            if (!fill()) return -1
+            return buf[pos++].toInt() and 0xFF
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (!fill()) return -1
+            val n = minOf(len, buf.size - pos)
+            System.arraycopy(buf, pos, b, off, n)
+            pos += n
+            return n
+        }
+
+        override fun available(): Int = buf.size - pos
+
+        override fun close() = input.close()
+    }
+
     // --- interní ---
 
     private fun writeFrame(

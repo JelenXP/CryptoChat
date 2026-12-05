@@ -20,20 +20,12 @@ import java.util.UUID
  * (files/chat_media/) a jejich načtení k zobrazení. Fotky jsou tak jen na
  * zařízení, jiné aplikace je nevidí.
  *
- * **Model hrozby médií je SLABŠÍ než u textu zpráv a klíčů (nález A8, zatím
- * nedořešeno).** Fotky i soubory tu leží v PLAINTEXTU - chrání je jen sandbox
- * appky (izolace mezi aplikacemi), NE šifrování at rest. To znamená: útočník
- * s rootem nebo forenzním obrazem ODEMČENÉHO zařízení je přečte přímo, přestože
- * stejný obsah je v přenosu E2E šifrovaný a text zpráv i klíče kontaktů jsou at
- * rest šifrované ([com.jelenxp.cryptochat.crypto.KeystoreCryptoHelper], jehož
- * deklarovaný model hrozby zahrnuje root/ADB/forenzní nástroj). `allowBackup=false`
- * a `FLAG_SECURE` tenhle vektor nekryjí.
- *
- * Plné šifrování médií at rest (přes [com.jelenxp.cryptochat.crypto.FileCryptoManager]
- * device-lokálním klíčem, s fallbackem na legacy plaintext) je připravený follow-up:
- * je to průřezová změna (save/decode, souborová roura v `MediaTransfers`/`RelaySync`,
- * externí otevření přes dešifrování do temp, záloha/obnova, `AvatarStore`) a vyžaduje
- * ověření na dvou zařízeních, proto se dělá samostatně, ne v rámci dávky oprav.
+ * **Šifrování at rest (nález A8, vyřešeno):** všechno, co se tu ukládá, jde přes
+ * [MediaVault] - fotky i soubory leží na disku zašifrované klíčem zabaleným v Android
+ * Keystore, stejně jako text zpráv. Legacy otevřené soubory (z doby před šifrováním)
+ * se dál čtou a [MediaVault.migrateLegacy] je na pozadí přešifruje. Ven (systémová
+ * appka při otevření souboru) jde jen dočasná dešifrovaná kopie v `cache/share/open/`,
+ * která se při dalším otevření uklidí.
  */
 object ChatMediaStore {
 
@@ -91,7 +83,7 @@ object ChatMediaStore {
         return try {
             val dir = File(context.filesDir, DIR).apply { mkdirs() }
             val file = File(dir, "${UUID.randomUUID()}.jpg")
-            file.writeBytes(jpeg)
+            MediaVault.writeBytes(context, file, jpeg)
             file.absolutePath
         } catch (e: Throwable) {
             Log.e(TAG, "Uložení obrázku selhalo (${e.javaClass.simpleName})")
@@ -134,7 +126,7 @@ object ChatMediaStore {
                 .joinToString("").take(60).ifBlank { "soubor" }
             val out = File(dir, "${UUID.randomUUID().toString().take(8)}_$safe")
             context.contentResolver.openInputStream(uri)?.use { input ->
-                out.outputStream().use { input.copyTo(it) }
+                MediaVault.write(context, out, input, MAX_FILE_BYTES)
             } ?: return null
             out.absolutePath
         } catch (e: Throwable) {
@@ -143,19 +135,59 @@ object ChatMediaStore {
         }
     }
 
-    /** Otevře soubor v systémové aplikaci (přes FileProvider). */
+    private const val OPEN_DIR = "share/open"
+
+    /** Jak dlouho smí ležet dešifrovaná kopie pro externí appku (pak se při dalším otevření smaže). */
+    private const val OPEN_TTL_MS = 10 * 60 * 1000L
+
+    /**
+     * Otevře soubor v systémové aplikaci (přes FileProvider). Médium je at rest
+     * zašifrované, proto se nejdřív (mimo hlavní vlákno) dešifruje do dočasné kopie
+     * v `cache/share/open/` - jinak by cizí appka dostala šifrovaná data.
+     */
     fun openFile(context: Context, path: String, mimeType: String?) {
-        try {
-            val uri = FileProvider.getUriForFile(
-                context, "${context.packageName}.fileprovider", File(path)
-            )
-            val intent = Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, mimeType ?: "*/*")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        } catch (e: Throwable) {
-            Log.e(TAG, "Otevření souboru selhalo (${e.javaClass.simpleName})")
-        }
+        val app = context.applicationContext
+        Thread {
+            try {
+                val dir = File(app.cacheDir, OPEN_DIR).apply { mkdirs() }
+                purgeOpenCopies(dir, System.currentTimeMillis())
+                val copy = File(dir, displayNameOf(path))
+                val ok = MediaVault.openRead(app, File(path))?.use { input ->
+                    copy.outputStream().use { input.copyTo(it) }
+                    true
+                } ?: false
+                if (!ok) {
+                    copy.delete()
+                    return@Thread
+                }
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", copy)
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mimeType ?: "*/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    try { app.startActivity(intent) } catch (e: Throwable) {
+                        Log.e(TAG, "Otevření souboru selhalo (${e.javaClass.simpleName})")
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "Otevření souboru selhalo (${e.javaClass.simpleName})")
+            }
+        }.start()
+    }
+
+    /**
+     * Jméno, pod kterým soubor uvidí externí appka: uložené jméno bez náhodné
+     * předpony (`a1b2c3d4_report.pdf` → `report.pdf`).
+     */
+    internal fun displayNameOf(path: String): String {
+        val name = File(path).name
+        val idx = name.indexOf('_')
+        return (if (idx in 1 until name.length - 1) name.substring(idx + 1) else name).ifBlank { "soubor" }
+    }
+
+    /** Smaže dešifrované kopie starší než [OPEN_TTL_MS] (ať plaintext neleží v cache). */
+    internal fun purgeOpenCopies(dir: File, now: Long) {
+        dir.listFiles()?.forEach { if (now - it.lastModified() > OPEN_TTL_MS) it.delete() }
     }
 
     /**
@@ -182,18 +214,26 @@ object ChatMediaStore {
     fun cachedForDisplay(path: String, maxPx: Int = 1080): Bitmap? =
         displayCache.get(displayKey(path, maxPx))
 
-    /** Načte fotku ze souboru podvzorkovanou na [maxPx] (pro zobrazení v bublině). */
+    /**
+     * Načte fotku ze souboru podvzorkovanou na [maxPx] (pro zobrazení v bublině).
+     * Soubor může být šifrovaný ([MediaVault]) - dekóduje se z dešifrujícího proudu.
+     */
     fun decodeForDisplay(path: String, maxPx: Int = 1080): Bitmap? {
         val key = displayKey(path, maxPx)
         displayCache.get(key)?.let { return it }
         return try {
+            val file = File(path)
+            val ctx = MediaVault.context()
+            val open: () -> java.io.InputStream? =
+                if (ctx != null) { { MediaVault.openRead(ctx, file) } }
+                else { { if (file.isFile) file.inputStream().buffered() else null } }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
+            open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxPx)
             }
-            BitmapFactory.decodeFile(path, opts)?.also { displayCache.put(key, it) }
+            open()?.use { BitmapFactory.decodeStream(it, null, opts) }?.also { displayCache.put(key, it) }
         } catch (e: Throwable) {
             Log.e(TAG, "Načtení obrázku selhalo (${e.javaClass.simpleName})")
             null

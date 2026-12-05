@@ -105,8 +105,10 @@ object ContactBackup {
                     // by ji o desítky MB; zůstane po nich jen název a typ.
                     if (m.kind == ChatMessage.Kind.IMAGE && m.mediaPath != null) {
                         runCatching {
-                            val f = File(m.mediaPath)
-                            if (f.isFile) mo.put("img", encoder.encodeToString(f.readBytes()))
+                            // Médium je at rest šifrované (A8) - do zálohy jde otevřený obsah
+                            // (záloha má vlastní šifrování heslem).
+                            com.jelenxp.cryptochat.chat.MediaVault.readBytes(context, m.mediaPath)
+                                ?.let { mo.put("img", encoder.encodeToString(it)) }
                         }
                     }
                     marr.put(mo)

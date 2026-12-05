@@ -76,5 +76,20 @@ class CryptoChatApplication : Application() {
                 Log.w("CryptoChatApp", "Predehrati Toru pri startu selhalo", t)
             }
         }.apply { isDaemon = true; name = "tor-prewarm" }.start()
+
+        // Média chatu at rest (nález A8): zapamatuj kontext pro dekódování a na pozadí
+        // přešifruj legacy otevřené fotky/soubory z doby před šifrováním. Idempotentní
+        // (už šifrované přeskočí), takže běh při každém startu je levný.
+        com.jelenxp.cryptochat.chat.MediaVault.init(this)
+        Thread {
+            try {
+                com.jelenxp.cryptochat.chat.MediaVault.migrateLegacy(
+                    appContext,
+                    com.jelenxp.cryptochat.chat.MediaVault.MEDIA_DIRS.map { File(filesDir, it) }
+                )
+            } catch (t: Throwable) {
+                Log.w("CryptoChatApp", "Migrace medii selhala", t)
+            }
+        }.apply { isDaemon = true; name = "media-migrate" }.start()
     }
 }

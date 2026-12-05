@@ -214,7 +214,7 @@ object GroupSync {
         )
         val kind = if (msg.kind == GroupChatMessage.Kind.IMAGE) GroupEnvelope.KIND_IMAGE else GroupEnvelope.KIND_TEXT
         val data = if (msg.kind == GroupChatMessage.Kind.IMAGE)
-            (msg.mediaPath?.let { runCatching { java.io.File(it).readBytes() }.getOrNull() } ?: return 0)
+            (msg.mediaPath?.let { MediaVault.readBytes(context, it) } ?: return 0)
         else msg.text.toByteArray(Charsets.UTF_8)
         val day = dayEpoch(nowMs)
         var sent = 0

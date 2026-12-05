@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 
 /**
  * Přenos větších souborů (video, dokumenty) po kouscích. Relay bere blob do 2 MB,
@@ -123,7 +124,7 @@ object MediaTransfers {
             // s obřím indexem nafouknout receivedCount a vyrobit spoustu souborů.
             if (index < 0 || index >= MAX_CHUNKS) return ChunkResult(written = true, complete = false)
             if (total > 0 && index >= total) return ChunkResult(written = true, complete = false)
-            File(d, index.toString()).writeBytes(bytes)
+            MediaVault.writeBytes(context, File(d, index.toString()), bytes) // at rest šifrovaně (A8)
             ChunkResult(
                 written = true,
                 complete = total > 0 && receivedCount(context, fileIdHex) >= total
@@ -204,31 +205,32 @@ object MediaTransfers {
         val outDir = File(context.filesDir, OUT_DIR).apply { mkdirs() }
         val safeName = safeFileName(meta.optString("name", "soubor"))
         val out = File(outDir, "${fileIdHex.take(8)}_$safeName")
+        // Kousek zmizel (nečekané) - nic neskládej a zkus znovu, kousky nemaž.
+        val parts = (0 until total).map { File(d, it.toString()) }
+        if (parts.any { !it.isFile }) return AssembleResult.Retry
+        val written: Long
         try {
-            out.outputStream().use { sink ->
-                for (i in 0 until total) {
-                    val part = File(d, i.toString())
-                    if (!part.isFile) {
-                        // Kousek zmizel (nečekané) - neúplný výstup zahoď a zkus
-                        // znovu, kousky nemaž.
-                        out.delete()
-                        return AssembleResult.Retry
-                    }
-                    part.inputStream().use { it.copyTo(sink) }
-                }
-            }
+            // Kousky jsou at rest šifrované (A8): čte se z dešifrujících proudů a výsledek
+            // se zapíše zase šifrovaně (MediaVault.write = tmp + atomické přejmenování).
+            val streams = parts.iterator()
+            val joined = java.io.SequenceInputStream(object : java.util.Enumeration<java.io.InputStream> {
+                override fun hasMoreElements() = streams.hasNext()
+                override fun nextElement(): java.io.InputStream =
+                    MediaVault.openRead(context, streams.next()) ?: throw IOException("Kousek nejde otevřít")
+            })
+            written = joined.use { MediaVault.write(context, out, it) }
         } catch (e: Exception) {
-            // Přechodná chyba zápisu (typicky plný disk). Neúplný výstup smaž,
+            // Přechodná chyba (plný disk, nedostupný klíč). Neúplný výstup smaž,
             // kousky nech ležet - další pokus složí znovu. NEPOTVRZOVAT.
             Log.e(TAG, "Složení souboru selhalo (${e.javaClass.simpleName})")
             out.delete()
             return AssembleResult.Retry
         }
-        // Kontrola velikosti proti manifestu: zkrácený/poškozený kousek by jinak
-        // vyrobil soubor špatné délky. Kousky jsou GCM-ověřené, takže neshoda =
-        // trvale vadný obsah (opakování nepomůže) → Corrupt.
+        // Kontrola velikosti (OTEVŘENÉHO obsahu) proti manifestu: zkrácený/poškozený
+        // kousek by jinak vyrobil soubor špatné délky. Kousky jsou GCM-ověřené, takže
+        // neshoda = trvale vadný obsah (opakování nepomůže) → Corrupt.
         val expected = meta.optLong("size", -1L)
-        if (expected >= 0 && out.length() != expected) {
+        if (expected >= 0 && written != expected) {
             Log.e(TAG, "Složený soubor má jinou velikost, než hlásí manifest")
             out.delete()
             return AssembleResult.Corrupt

@@ -26,7 +26,7 @@ object GroupMediaStore {
             val name = ByteArray(12).also { SecureRandom().nextBytes(it) }
                 .joinToString("") { "%02x".format(it) } + ".bin"
             val file = File(dir, name)
-            file.writeBytes(bytes)
+            MediaVault.writeBytes(context, file, bytes) // at rest šifrovaně (A8)
             file.absolutePath
         } catch (_: Throwable) {
             null

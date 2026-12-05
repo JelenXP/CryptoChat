@@ -1,6 +1,5 @@
 package com.jelenxp.cryptochat.ui.screens
 
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -777,18 +776,9 @@ private fun GroupSystemRow(message: GroupChatMessage, myMemberId: String) {
     }
 }
 
-/** Zobrazení fotky ve skupinové bublině (dekódování mimo hlavní vlákno). */
+/**
+ * Zobrazení fotky ve skupinové bublině - stejná komponenta jako v 1:1 ([ChatImage]):
+ * podvzorkované dekódování (bez OOM), dešifrování at rest, zaoblení, spinner a chybový stav.
+ */
 @Composable
-private fun GroupImage(path: String?) {
-    val bitmap by androidx.compose.runtime.produceState<ImageBitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) {
-            runCatching { path?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }.getOrNull()
-        }
-    }
-    val bmp = bitmap
-    if (bmp != null) {
-        Image(bitmap = bmp, contentDescription = null, modifier = Modifier.sizeIn(maxWidth = 260.dp, maxHeight = 360.dp))
-    } else {
-        Text(stringResource(R.string.notif_photo), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
+private fun GroupImage(path: String?) = ChatImage(path)

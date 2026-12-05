@@ -1842,9 +1842,12 @@ private fun spanStyleFor(style: MessageFormat.Style): SpanStyle = when (style) {
     MessageFormat.Style.CODE -> SpanStyle(fontFamily = FontFamily.Monospace)
 }
 
-/** Fotka v bublině - načte se ze souboru mimo hlavní vlákno a zobrazí dekódovaná. */
+/**
+ * Fotka v bublině - načte se ze souboru mimo hlavní vlákno a zobrazí dekódovaná.
+ * Sdílí ji 1:1 i skupinový chat (stejný vzhled: zaoblení, poměr stran, spinner, chyba).
+ */
 @Composable
-private fun ChatImage(path: String?) {
+internal fun ChatImage(path: String?) {
     var bmp by remember(path) { mutableStateOf<ImageBitmap?>(null) }
     // `failed` začíná true, když médium vůbec není (neuložilo se / import zálohy
     // bez fotky) - jinak by přijatá fotka visela jako prázdná bublina.

@@ -745,7 +745,7 @@ object RelaySync {
         )
         if (!sendPayload(manifest)) return false
         var index = 0
-        file.inputStream().use { input ->
+        (MediaVault.openRead(context, file) ?: throw java.io.IOException("médium nejde přečíst")).use { input ->
             val buffer = ByteArray(CHUNK_SIZE)
             while (index < totalChunks) {
                 val read = readChunkFully(input, buffer)
@@ -1143,7 +1143,7 @@ object RelaySync {
                 sendOneRatchet(context, contact, baseUrl) {
                     if (message.kind == ChatMessage.Kind.IMAGE && message.mediaPath != null) {
                         ChatEnvelope.buildImagePayload(
-                            java.io.File(message.mediaPath).readBytes(), message.timestamp, msgId
+                            (MediaVault.readBytes(context, message.mediaPath) ?: throw java.io.IOException("médium nejde přečíst")), message.timestamp, msgId
                         )
                     } else {
                         ChatEnvelope.buildTextPayload(message.text, message.timestamp, msgId, replyTo)
@@ -1158,7 +1158,7 @@ object RelaySync {
                 val replyTo = message.replyToWireId?.let { WireExt.fromHex(it) }
                 val blob = if (message.kind == ChatMessage.Kind.IMAGE && message.mediaPath != null) {
                     ChatEnvelope.sealImage(
-                        java.io.File(message.mediaPath).readBytes(), message.timestamp, key, dir,
+                        (MediaVault.readBytes(context, message.mediaPath) ?: throw java.io.IOException("médium nejde přečíst")), message.timestamp, key, dir,
                         msgId
                     )
                 } else {
@@ -1194,7 +1194,9 @@ object RelaySync {
                 false
             } else {
                 val file = File(path)
-                val totalSize = file.length()
+                // Velikost OTEVŘENÉHO obsahu (soubor je at rest šifrovaný, A8).
+                val totalSize = MediaVault.plainSize(context, file)
+                if (totalSize < 0) throw java.io.IOException("médium nejde přečíst")
                 val totalChunks = ((totalSize + CHUNK_SIZE - 1) / CHUNK_SIZE)
                     .toInt().coerceAtLeast(1)
                 val fileId = MediaTransfers.fromHex(message.id)
@@ -1216,7 +1218,7 @@ object RelaySync {
                     } else {
                         var index = 0
                         var ok = true
-                        file.inputStream().use { input ->
+                        (MediaVault.openRead(context, file) ?: throw java.io.IOException("médium nejde přečíst")).use { input ->
                             val buffer = ByteArray(CHUNK_SIZE)
                             // Krájíme PŘESNĚ totalChunks kousků. read() nemusí naplnit
                             // celý buffer ani uprostřed souboru (krátké čtení), proto
