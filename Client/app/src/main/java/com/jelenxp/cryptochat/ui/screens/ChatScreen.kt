@@ -424,6 +424,7 @@ fun ChatScreen(id: String, navController: NavController, viewModel: ContactsView
             // Uživatel obsah právě čte - shoď případnou notifikaci tohoto kontaktu
             // z lišty (jinak by tam visela, dokud na ni neklepne).
             ChatNotifications.cancelMessage(context, id)
+            ChatNotifications.cancelGroupInvite(context, id)
             // Pro .onion relay nastartuj zabudovaný Tor (idempotentní) a popožeň
             // službu, ať pro čerstvě spárovaný kontakt nečekáme na hlídač.
             // ensureStarted dělá diskovou IO (getDir + stavba runtime) - mimo main.
@@ -958,7 +959,10 @@ fun ChatScreen(id: String, navController: NavController, viewModel: ContactsView
             // Pozvánka do skupiny od tohoto kontaktu (à la Discord). Přijmout → pošle
             // adminovi PUBKEYS (potřebuje moje jméno; když chybí, zeptá se na něj).
             groupInvite?.let { invite ->
-                GroupInviteCard(invite = invite, onAccept = {
+                GroupInviteCard(invite = invite, onDecline = {
+                    groupInvite = null
+                    scope.launch { withContext(Dispatchers.IO) { GroupInviteStore.remove(context, id) } }
+                }, onAccept = {
                     val myName = settings.getMyDisplayName()
                     if (myName.isBlank()) {
                         showGroupNamePrompt = true
@@ -1972,7 +1976,7 @@ private fun fileIconFor(mimeType: String?): ImageVector = when {
  * název, počet členů a tlačítko Přijmout. Přijetí pošle adminovi PUBKEYS.
  */
 @Composable
-private fun GroupInviteCard(invite: com.jelenxp.cryptochat.chat.GroupInvite, onAccept: () -> Unit) {
+private fun GroupInviteCard(invite: com.jelenxp.cryptochat.chat.GroupInvite, onDecline: () -> Unit, onAccept: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = MaterialTheme.shapes.large,
@@ -1998,7 +2002,10 @@ private fun GroupInviteCard(invite: com.jelenxp.cryptochat.chat.GroupInvite, onA
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Button(onClick = onAccept) { Text(stringResource(R.string.group_invite_accept)) }
+            Column(horizontalAlignment = Alignment.End) {
+                Button(onClick = onAccept) { Text(stringResource(R.string.group_invite_accept)) }
+                TextButton(onClick = onDecline) { Text(stringResource(R.string.group_invite_decline)) }
+            }
         }
     }
 }

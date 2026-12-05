@@ -58,6 +58,7 @@ import com.jelenxp.cryptochat.chat.ChatRepository
 import com.jelenxp.cryptochat.chat.DraftStore
 import com.jelenxp.cryptochat.chat.Group
 import com.jelenxp.cryptochat.chat.GroupMemberNames
+import com.jelenxp.cryptochat.chat.GroupInviteStore
 import com.jelenxp.cryptochat.chat.GroupUnread
 import com.jelenxp.cryptochat.chat.MuteStore
 import androidx.compose.runtime.produceState
@@ -149,6 +150,9 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
     // Rozepsané drafty (contactId -> text) pro indikátor „Rozepsáno" v seznamu.
     // Všechny naráz jedním dešifrováním (DraftStore drží jeden blob).
     var drafts by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // Čekající pozvánky do skupin (contactId → název skupiny) - podtitulek kontaktu.
+    var invites by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    fun readInvites() = contacts.mapNotNull { c -> GroupInviteStore.get(context, c.id)?.let { c.id to it.name } }.toMap()
     val draftStore = remember { DraftStore(context) }
     LaunchedEffect(contacts) {
         // První načtení hned (ne až po prodlevě), ale na IO vlákně.
@@ -158,6 +162,7 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
             }
         }.also { previewCache = it }
         drafts = withContext(Dispatchers.IO) { draftStore.all() }
+        invites = withContext(Dispatchers.IO) { readInvites() }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Pod blokujícím překryvem (zámek, Novinky, upozornění na aktualizaci)
             // seznam stejně není vidět ani ovladatelný - a překreslování s
@@ -182,6 +187,8 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
                         previewCache = fresh
                     }
                     if (freshDrafts != drafts) drafts = freshDrafts
+                    val freshInvites = withContext(Dispatchers.IO) { readInvites() }
+                    if (freshInvites != invites) invites = freshInvites
                 }
             }
         }
@@ -211,8 +218,8 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
     // Kontakty i skupiny se MÍCHAJÍ do jednoho seznamu seřazeného podle poslední
     // aktivity (jako běžný messenger). Sloučení/řazení/filtr je v testovaném
     // MainScreenLogic.mergeHome (pravidlo 2), ne v composable.
-    val homeItems = remember(contacts, groups, previews, groupPreviews, drafts, query, groupUnread) {
-        MainScreenLogic.mergeHome(contacts, previews, drafts, groups, groupPreviews, query, groupUnread)
+    val homeItems = remember(contacts, groups, previews, groupPreviews, drafts, query, groupUnread, invites) {
+        MainScreenLogic.mergeHome(contacts, previews, drafts, groups, groupPreviews, query, groupUnread, invites)
     }
 
     val errorDeleteFailed = stringResource(R.string.error_delete_failed)
@@ -311,7 +318,8 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
                                     // Klik otevře konverzaci; detail/klíč je pod dlouhým stiskem.
                                     onClick = { navController.navigate("chat/${item.contact.id}") },
                                     onLongClick = { quickActions = item.contact },
-                                    draft = item.draft
+                                    draft = item.draft,
+                                    inviteGroupName = item.inviteGroupName
                                 )
                                 is MainScreenLogic.HomeItem.G -> GroupCard(
                                     group = item.group,
@@ -544,7 +552,8 @@ private fun ContactCard(
     modifier: Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    draft: String? = null
+    draft: String? = null,
+    inviteGroupName: String? = null
 ) {
     val hasKey = contact.keyBase64 != null
     val isUnread = unread > 0
@@ -570,11 +579,12 @@ private fun ContactCard(
                 )
                 // Rozhodnutí, co ukázat, je v MainScreenLogic (testovatelné);
                 // tady se jen přeloží na text. Odchozí má prefix „Ty:".
-                val s = MainScreenLogic.contactSubtitle(hasKey, lastMessage, draft)
+                val s = MainScreenLogic.contactSubtitle(hasKey, lastMessage, draft, inviteGroupName)
                 val subtitle = when (s) {
                     MainScreenLogic.Subtitle.NoKey -> stringResource(R.string.key_not_set)
                     MainScreenLogic.Subtitle.NoMessages -> stringResource(R.string.chat_preview_none)
                     is MainScreenLogic.Subtitle.Draft -> stringResource(R.string.chat_preview_draft, s.text)
+                    is MainScreenLogic.Subtitle.Invite -> stringResource(R.string.chat_preview_invite, s.groupName)
                     is MainScreenLogic.Subtitle.Deleted -> {
                         val body = stringResource(R.string.chat_message_deleted)
                         if (s.fromMe) stringResource(R.string.chat_last_you, body) else body
@@ -588,7 +598,7 @@ private fun ContactCard(
                         if (s.fromMe) stringResource(R.string.chat_last_you, body) else body
                     }
                 }
-                val isDraft = s is MainScreenLogic.Subtitle.Draft
+                val isDraft = s is MainScreenLogic.Subtitle.Draft || s is MainScreenLogic.Subtitle.Invite
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,

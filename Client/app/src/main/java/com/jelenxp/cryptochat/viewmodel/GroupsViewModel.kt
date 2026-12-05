@@ -73,8 +73,13 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /** Admin pozve kontakt do skupiny (pošle INVITE kartu) — mimo hlavní vlákno. */
-    fun invite(group: Group, contact: Contact) {
-        viewModelScope.launch(Dispatchers.IO) { GroupActions.invite(getApplication(), group, contact) }
+    fun invite(group: Group, contact: Contact, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { GroupActions.invite(getApplication(), group, contact) }.getOrDefault(false)
+            }
+            onResult(ok) // zpětná vazba adminovi (dřív pozvání tiše selhalo)
+        }
     }
 
     /** Nováček přijme pozvánku (vygeneruje klíče, pošle adminovi PUBKEYS). */

@@ -606,6 +606,12 @@
     <string name="group_remove_photo">Odebrat fotku</string>
     <string name="group_full">Skupina je plná (max %1$d).</string>
     <string name="group_invite_title">Pozvánka do skupiny</string>
+    <string name="notif_group_invite">%1$s vás zve do skupiny %2$s</string>
+    <string name="group_invite_decline">Odmítnout</string>
+    <string name="chat_preview_invite">Pozvánka do skupiny: %1$s</string>
+    <string name="group_info_title">Informace o skupině</string>
+    <string name="group_invite_sent">Pozvánka odeslána: %1$s</string>
+    <string name="group_invite_failed">Pozvánku se nepodařilo odeslat. Zkontrolujte připojení a zkuste to znovu.</string>
     <string name="group_invite_accept">Přijmout</string>
     <string name="group_invite_joining">Připojuji do skupiny…</string>
     <string name="group_your_name_prompt">Zvolte své jméno ve skupině</string>

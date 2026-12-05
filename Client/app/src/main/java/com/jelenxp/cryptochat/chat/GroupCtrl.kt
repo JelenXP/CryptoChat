@@ -24,8 +24,18 @@ object GroupCtrlReceiver {
             when (subtype) {
                 // Pozvánka pro UI kartu. Poškozená (decode null) → ACK (zahodit); když se
                 // ale uložení NEPOVEDE (plné prefs), vrať false → přijde znovu (nález v3.2 #4).
-                WireExt.GROUP_CTRL_INVITE ->
-                    GroupInvite.decode(bytes)?.let { GroupInviteStore.save(context, fromContactId, it) } ?: true
+                WireExt.GROUP_CTRL_INVITE -> {
+                    val inv = GroupInvite.decode(bytes) ?: return true
+                    // Do skupiny, ve které už jsem, se nezve znovu (zbytečná karta/notifikace).
+                    if (GroupStore(context, storageCrypto).getGroup(inv.groupIdHex) != null) return true
+                    val saved = GroupInviteStore.save(context, fromContactId, inv)
+                    if (saved) runCatching {
+                        val name = ContactRepository(context, storageCrypto).getContacts()
+                            .firstOrNull { it.id == fromContactId }?.name.orEmpty()
+                        ChatNotifications.notifyGroupInvite(context, fromContactId, name, inv.name)
+                    }
+                    saved
+                }
                 // Admin dostal pubkeys nováčka → přidej člena a rozešli bundly VŠEM.
                 WireExt.GROUP_CTRL_PUBKEYS -> handlePubkeys(context, fromContactId, bytes, storageCrypto)
                 WireExt.GROUP_CTRL_BUNDLE -> handleBundle(context, fromContactId, bytes, storageCrypto)
@@ -99,7 +109,7 @@ data class GroupInvite(
             return o.toByteArray()
         }
         fun decode(b: ByteArray): GroupInvite? = try {
-            val r = R(b); val g = r.s(); val n = r.s(); val c = r.i(); val a = r.s()
+            val r = CtrlReader(b); val g = r.s(); val n = r.s(); val c = r.i(); val a = r.s()
             if (!r.end() || g.isEmpty() || a.isEmpty() || c < 0) null else GroupInvite(g, n, c, a)
         } catch (_: Exception) { null }
     }
@@ -119,7 +129,7 @@ data class GroupPubkeys(
             return o.toByteArray()
         }
         fun decode(b: ByteArray): GroupPubkeys? = try {
-            val r = R(b); val g = r.s(); val n = r.s(); val e = r.s(); val s = r.s()
+            val r = CtrlReader(b); val g = r.s(); val n = r.s(); val e = r.s(); val s = r.s()
             if (!r.end() || g.isEmpty() || e.isEmpty() || s.isEmpty()) null else GroupPubkeys(g, n, e, s)
         } catch (_: Exception) { null }
     }
@@ -148,6 +158,7 @@ object GroupInviteStore {
 
     fun remove(context: Context, contactId: String) = synchronized(lock) {
         try { context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(key(contactId)).commit() } catch (_: Exception) {}
+        runCatching { ChatNotifications.cancelGroupInvite(context, contactId) }
     }
 }
 
@@ -185,7 +196,8 @@ private fun putInt(o: ByteArrayOutputStream, v: Int) {
 private fun putString(o: ByteArrayOutputStream, s: String) {
     val b = s.toByteArray(Charsets.UTF_8); putInt(o, b.size); o.write(b)
 }
-private class R(private val d: ByteArray) {
+/** Čtečka polí řídicí zprávy. (NE `R` - Robolectric třídy jménem R načítá jinak a dekódování pak nešlo testovat.) */
+private class CtrlReader(private val d: ByteArray) {
     private var p = 0
     fun end() = p == d.size
     fun i(): Int { require(p + 4 <= d.size); var v = 0; repeat(4) { v = (v shl 8) or (d[p++].toInt() and 0xFF) }; return v }

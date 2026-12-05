@@ -606,6 +606,12 @@
     <string name="group_remove_photo">Remove photo</string>
     <string name="group_full">The group is full (max %1$d).</string>
     <string name="group_invite_title">Group invitation</string>
+    <string name="notif_group_invite">%1$s invited you to the group %2$s</string>
+    <string name="group_invite_decline">Decline</string>
+    <string name="chat_preview_invite">Group invitation: %1$s</string>
+    <string name="group_info_title">Group info</string>
+    <string name="group_invite_sent">Invitation sent to %1$s</string>
+    <string name="group_invite_failed">Couldn\'t send the invitation. Check the connection and try again.</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>

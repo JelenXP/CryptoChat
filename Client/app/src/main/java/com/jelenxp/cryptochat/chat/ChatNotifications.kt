@@ -341,6 +341,43 @@ object ChatNotifications {
     }
 
     /** Zruší notifikaci skupinových zpráv (po otevření skupiny). */
+    /**
+     * Notifikace „[contactName] vás zve do skupiny [groupName]". Dřív se pozvánka uložila
+     * tiše a uživatel o ní věděl, jen když náhodou otevřel chat se zvoucím (audit skupin
+     * bod 17). Klepnutí otevře ten 1:1 chat, kde je karta Přijmout/Odmítnout. Respektuje
+     * ztlumení zvoucího kontaktu.
+     */
+    fun notifyGroupInvite(context: Context, contactId: String, contactName: String, groupName: String) {
+        val nm = NotificationManagerCompat.from(context)
+        if (!nm.areNotificationsEnabled()) return
+        if (MuteStore.isMuted(context, contactId)) return
+        val ctx = local(context)
+        val open = PendingIntent.getActivity(
+            context, ("inv" + contactId).hashCode(),
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.EXTRA_OPEN_CHAT, contactId),
+            pendingFlags()
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.drawable.ic_stat_relay)
+            .setContentTitle(ctx.getString(R.string.group_invite_title))
+            .setContentText(ctx.getString(R.string.notif_group_invite, contactName, groupName))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(open)
+        try {
+            nm.notify(NotificationIds.groupInvite(contactId), builder.build())
+        } catch (e: SecurityException) {
+            // Povolení mezitím odebráno - ignorovat.
+        }
+    }
+
+    fun cancelGroupInvite(context: Context, contactId: String) {
+        NotificationManagerCompat.from(context).cancel(NotificationIds.groupInvite(contactId))
+    }
+
     fun cancelGroupMessage(context: Context, groupId: String) {
         NotificationManagerCompat.from(context).cancel(NotificationIds.groupMessage(groupId))
     }

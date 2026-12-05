@@ -46,7 +46,12 @@ object MainScreenLogic {
         val key: String
         val activity: Long
 
-        data class C(val contact: Contact, val preview: Pair<ChatMessage?, Int>?, val draft: String?) : HomeItem {
+        data class C(
+            val contact: Contact,
+            val preview: Pair<ChatMessage?, Int>?,
+            val draft: String?,
+            val inviteGroupName: String? = null,
+        ) : HomeItem {
             override val key get() = "c_${contact.id}"
             override val activity get() = preview?.first?.timestamp ?: Long.MIN_VALUE
         }
@@ -76,10 +81,11 @@ object MainScreenLogic {
         groupPreviews: Map<String, GroupChatMessage?>,
         query: String,
         groupUnread: Map<String, Int> = emptyMap(),
+        invites: Map<String, String> = emptyMap(),
     ): List<HomeItem> {
         val lastActivity = previews.mapValues { it.value.first?.timestamp ?: Long.MIN_VALUE }
         val contactItems = filterContacts(sortByActivity(contacts, lastActivity), query)
-            .map { HomeItem.C(it, previews[it.id], drafts[it.id]) }
+            .map { HomeItem.C(it, previews[it.id], drafts[it.id], invites[it.id]) }
         val q = query.trim()
         val groupItems = groups
             .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
@@ -102,6 +108,9 @@ object MainScreenLogic {
 
         /** Rozepsaný neodeslaný text (má přednost před poslední zprávou). */
         data class Draft(val text: String) : Subtitle
+
+        /** Čekající pozvánka do skupiny od tohoto kontaktu (jinak by o ní uživatel nevěděl). */
+        data class Invite(val groupName: String) : Subtitle
 
         /**
          * Poslední zpráva je smazaná (náhrobek) - v seznamu se ukáže šedé
@@ -128,9 +137,12 @@ object MainScreenLogic {
     fun contactSubtitle(
         hasKey: Boolean,
         lastMessage: ChatMessage?,
-        draft: String? = null
+        draft: String? = null,
+        inviteGroupName: String? = null,
     ): Subtitle = when {
         !hasKey -> Subtitle.NoKey
+        // Pozvánka je čekající AKCE (přijmout/odmítnout) - má přednost i před konceptem.
+        inviteGroupName != null -> Subtitle.Invite(inviteGroupName)
         !draft.isNullOrBlank() -> Subtitle.Draft(draft)
         lastMessage != null && lastMessage.deleted -> Subtitle.Deleted(lastMessage.outgoing)
         lastMessage != null -> Subtitle.Last(

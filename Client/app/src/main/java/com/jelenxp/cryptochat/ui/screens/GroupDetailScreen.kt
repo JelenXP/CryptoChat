@@ -1,5 +1,6 @@
 package com.jelenxp.cryptochat.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -77,9 +78,16 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
 
     // Jména členů (lokální kontakt má přednost jako u 1:1) — čte Keystore, tedy mimo hlavní vlákno.
     var names by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    androidx.compose.runtime.LaunchedEffect(group.rosterBytesBase64) {
+    // memberId → contactId (navázaný kontakt: jeho fotka a otevření 1:1 chatu po klepnutí).
+    var links by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    androidx.compose.runtime.LaunchedEffect(group.rosterBytesBase64, contacts) {
         names = withContext(Dispatchers.IO) { GroupMemberNames.resolvedNames(ctx, group) }
+        links = withContext(Dispatchers.IO) {
+            runCatching { com.jelenxp.cryptochat.chat.GroupAdminState.memberContacts(ctx, group.groupId) }.getOrDefault(emptyMap())
+        }
     }
+    val inviteSent = stringResource(R.string.group_invite_sent)
+    val inviteFailed = stringResource(R.string.group_invite_failed)
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
@@ -89,7 +97,7 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
     }
 
     CryptoScaffold(
-        title = stringResource(R.string.group_members),
+        title = stringResource(R.string.group_info_title),
         onBack = { navController.popBackStack() }
     ) { innerPadding ->
         LazyColumn(
@@ -137,8 +145,11 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
             }
 
             items(group.members(), key = { it.memberIdHex }) { member ->
+                val linked = GroupDetailLogic.contactForMember(member.memberIdHex, group.myMemberId, links, contacts)
                 MemberRow(
                     member = member,
+                    avatarPath = linked?.avatarPath,
+                    onClick = linked?.let { c -> { navController.navigate("chat/${c.id}") } },
                     displayName = names[member.memberIdHex] ?: member.displayName,
                     isAdmin = member.memberIdHex == group.adminMemberId,
                     isMe = member.memberIdHex == group.myMemberId,
@@ -165,8 +176,11 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
     // --- dialogy ---
 
     if (showAddDialog) {
-        val capable = remember(contacts) {
-            contacts.filter { it.keyBase64 != null && WireCompat.peerHasCapability(ctx, it.id, WireExt.CAP_GROUPS) }
+        // Jen kdo ještě NENÍ členem (dřív nabízel i stávající členy a pozvání tiše selhalo).
+        val capable = remember(contacts, links, group.rosterBytesBase64) {
+            GroupDetailLogic.invitableContacts(contacts, links, group.members().map { it.memberIdHex }.toSet()) {
+                WireCompat.peerHasCapability(ctx, it.id, WireExt.CAP_GROUPS)
+            }
         }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -178,8 +192,10 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(capable, key = { it.id }) { c ->
                             AppCard(onClick = {
-                                groupsVm.invite(group, c)
                                 showAddDialog = false
+                                groupsVm.invite(group, c) { ok ->
+                                    Toast.makeText(ctx, if (ok) inviteSent.format(c.name) else inviteFailed, Toast.LENGTH_LONG).show()
+                                }
                             }) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -201,7 +217,7 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
         AlertDialog(
             onDismissRequest = { removeTarget = null },
             title = { Text(stringResource(R.string.group_remove_member)) },
-            text = { Text(stringResource(R.string.group_remove_member_confirm, member.displayName)) },
+            text = { Text(stringResource(R.string.group_remove_member_confirm, names[member.memberIdHex] ?: member.displayName)) },
             confirmButton = {
                 TextButton(onClick = {
                     groupsVm.removeMember(group, member.memberIdHex, contacts)
@@ -232,18 +248,20 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
 @Composable
 private fun MemberRow(
     member: GroupRoster.Member,
+    avatarPath: String?,
+    onClick: (() -> Unit)?,
     displayName: String,
     isAdmin: Boolean,
     isMe: Boolean,
     canRemove: Boolean,
     onRemove: () -> Unit,
 ) {
-    AppCard {
+    AppCard(onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ContactAvatar(name = displayName, avatarPath = null, size = 40.dp)
+            ContactAvatar(name = displayName, avatarPath = avatarPath, size = 40.dp)
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(displayName, style = MaterialTheme.typography.bodyLarge)
                 val adminLabel = stringResource(R.string.group_admin_label)
