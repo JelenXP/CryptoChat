@@ -587,13 +587,16 @@ class TorForegroundService : Service() {
                 val before = repo.getMessages(gid)
                 val result = GroupSync.poll(ctx, group, baseUrl, pollStart, GROUP_LONGPOLL_SECONDS)
                 if (result.received > 0 && ActiveChat.currentGroupId != gid) {
-                    // Čerstvá skupina (jméno + roster pro jména odesílatelů) z úložiště -
-                    // rotace/přejmenování smyčku nerestartuje kvůli jménu.
-                    val fresh = group
-                    val names = fresh.members().associate { it.memberIdHex to it.displayName }
-                    val unseen = GroupNotifyLogic.newIncoming(before, repo.getMessages(gid))
+                    val after = repo.getMessages(gid)
+                    val unseen = GroupNotifyLogic.newIncoming(before, after)
                     if (unseen.isNotEmpty()) {
-                        ChatNotifications.notifyGroupMessage(ctx, gid, fresh.name, unseen, names)
+                        // Nepřečtené (odznak v seznamu, čára v konverzaci) - jako 1:1.
+                        GroupUnread.add(ctx, gid, unseen.size)
+                        // Notifikace ukáže VŠECHNY nepřečtené (ne jen dávku z tohoto pollu),
+                        // jinak by každá nová zpráva přepsala předchozí řádky.
+                        val lines = GroupNotifyLogic.unreadLines(after, GroupUnread.get(ctx, gid))
+                        val names = GroupMemberNames.resolvedNames(ctx, group)
+                        ChatNotifications.notifyGroupMessage(ctx, gid, group.name, lines, names)
                     }
                 }
                 if (result.failed > 0) {

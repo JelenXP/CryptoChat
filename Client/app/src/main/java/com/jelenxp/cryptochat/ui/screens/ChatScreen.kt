@@ -1204,7 +1204,7 @@ private fun DayHeaderRow(epochDay: Long) = ChatDayDivider(epochDay)
 
 /** Čára „Nové zprávy" nad první nepřečtenou zprávou (barva značky). */
 @Composable
-private fun UnreadDividerRow() {
+internal fun UnreadDividerRow() {
     val color = MaterialTheme.colorScheme.primary
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         HorizontalDivider(modifier = Modifier.weight(1f), color = color.copy(alpha = 0.5f))

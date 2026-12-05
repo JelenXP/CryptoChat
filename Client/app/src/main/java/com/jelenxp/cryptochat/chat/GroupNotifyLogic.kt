@@ -22,4 +22,18 @@ object GroupNotifyLogic {
         // Systémové události (připojení/odebrání) se NEnotifikují — nejsou to zprávy.
         return after.filter { !it.outgoing && !it.isSystem && (it.senderMemberIdHex to it.msgIdHex) !in seen }
     }
+
+    /** Strop řádků v notifikaci (MessagingStyle stejně víc nezobrazí). */
+    const val MAX_NOTIFICATION_LINES = 10
+
+    /**
+     * Řádky notifikace: posledních [unreadCount] PŘÍCHOZÍCH (ne systémových, ne
+     * smazaných) zpráv v pořadí historie, nejvýš [MAX_NOTIFICATION_LINES]. Analogie
+     * 1:1 - notifikace drží celou nepřečtenou konverzaci, ne jen poslední dávku.
+     */
+    fun unreadLines(history: List<GroupChatMessage>, unreadCount: Int): List<GroupChatMessage> {
+        if (unreadCount <= 0) return emptyList()
+        return history.filter { !it.outgoing && !it.isSystem && !it.deleted }
+            .takeLast(unreadCount.coerceAtMost(MAX_NOTIFICATION_LINES))
+    }
 }

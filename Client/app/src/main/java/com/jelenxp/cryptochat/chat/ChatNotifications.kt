@@ -194,6 +194,8 @@ object ChatNotifications {
     ) {
         val nm = NotificationManagerCompat.from(context)
         if (!nm.areNotificationsEnabled() || unseen.isEmpty()) return
+        // Ztlumená skupina: zprávy se přijmou a počítají jako nepřečtené, jen bez notifikace.
+        if (MuteStore.isMuted(context, GroupUnread.chatKey(groupId))) return
         val ctx = local(context)
         val open = PendingIntent.getActivity(
             context, groupId.hashCode(),

@@ -93,4 +93,11 @@ object GroupChatScreenLogic {
         if (q.isEmpty()) return messages
         return messages.filter { !it.isSystem && it.text.contains(q, ignoreCase = true) }
     }
+
+    /**
+     * Kolik PŘÍCHOZÍCH (nesystémových) zpráv je novějších než [seenUpTo] — počet na
+     * tlačítku „skočit na konec", když uživatel odroloval nahoru (jako 1:1).
+     */
+    fun newIncomingSince(messages: List<GroupChatMessage>, seenUpTo: Long): Int =
+        messages.count { !it.outgoing && !it.isSystem && it.timestamp > seenUpTo }
 }

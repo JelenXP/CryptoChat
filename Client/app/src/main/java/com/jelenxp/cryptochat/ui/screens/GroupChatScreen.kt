@@ -1,5 +1,17 @@
 package com.jelenxp.cryptochat.ui.screens
 
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Groups
+import com.jelenxp.cryptochat.chat.MuteStore
+import com.jelenxp.cryptochat.chat.DraftStore
+import com.jelenxp.cryptochat.chat.GroupUnread
+import com.jelenxp.cryptochat.ui.components.MuteDurationDialog
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -150,7 +162,13 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     var messages by remember { mutableStateOf(emptyList<GroupChatMessage>()) }
     var names by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var loaded by remember { mutableStateOf(false) } // proti bliku „no messages yet" před 1. načtením
-    var input by remember { mutableStateOf("") }
+    // Klíč skupiny ve sdílených úložištích (koncept, ztlumení) - jako id kontaktu u 1:1.
+    val chatKey = remember(groupId) { GroupUnread.chatKey(groupId) }
+    // Koncept přežije odchod z konverzace i restart (jako 1:1): seed z paměťové cache,
+    // async dorovnání a debounced ukládání níž.
+    var input by remember { mutableStateOf(DraftStore.cachedDraft(chatKey) ?: "") }
+    var userTouchedInput by remember { mutableStateOf(false) }
+    var draftLoaded by remember { mutableStateOf(false) }
     // Ovladač vstupu pro SYNCHRONNÍ vyprázdnění po odeslání (jako 1:1) - async `input = ""`
     // jinak sežere prvních 1-2 písmena další zprávy.
     val composerController = remember { IncognitoTextFieldController() }
@@ -168,11 +186,24 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
     var pendingDelete by remember { mutableStateOf<List<GroupChatMessage>?>(null) }
     var stickToBottom by rememberSaveable { mutableStateOf(true) } // přežije rotaci/proces (jako 1:1)
+    // Nepřečtené v okamžiku otevření → čára „Nové zprávy" (jako 1:1).
+    var unreadAtOpen by remember { mutableStateOf(0) }
+    // Čas poslední zprávy, kterou uživatel viděl u dna → počet nových pod skokem na konec.
+    var seenUpTo by remember { mutableStateOf(Long.MAX_VALUE) }
+    var mutedUntil by remember { mutableStateOf<Long?>(null) }
+    var showMuteDialog by remember { mutableStateOf(false) }
 
     val messageFailed = stringResource(R.string.chat_message_failed)
     val imageFailed = stringResource(R.string.chat_image_failed)
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+
+    LaunchedEffect(groupId) {
+        val draft = withContext(Dispatchers.IO) { DraftStore(ctx).get(chatKey) }
+        if (draft.isNotEmpty() && input.isEmpty() && !userTouchedInput) input = draft
+        draftLoaded = true
+        mutedUntil = withContext(Dispatchers.IO) { MuteStore.mutedUntil(ctx, chatKey) }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
     val density = LocalDensity.current
@@ -180,8 +211,8 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
 
     // V hledání se seznam zúží na shody a zploští (bez oddělovačů dnů), jako 1:1.
     val visibleMessages = if (searchMode) GroupChatScreenLogic.filterMessages(messages, searchQuery) else messages
-    val rows = remember(visibleMessages, searchMode) {
-        if (searchMode) visibleMessages.map { GroupChatRows.Row.Msg(it) } else GroupChatRows.build(visibleMessages)
+    val rows = remember(visibleMessages, searchMode, unreadAtOpen) {
+        if (searchMode) visibleMessages.map { GroupChatRows.Row.Msg(it) } else GroupChatRows.build(visibleMessages, unreadAtOpen)
     }
     // Index pro dohledání citace + prořezání výběru/odpovědi/úpravy, když cíl zmizí (jako 1:1).
     val byMsgId = remember(messages) { GroupChatScreenLogic.msgIdIndex(messages) }
@@ -192,6 +223,26 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
             input = draftBeforeEdit ?: ""; draftBeforeEdit = null; editing = null
         }
     }
+
+    // Ukládej koncept debounced (400 ms), ne během úpravy (input pak nese text upravované zprávy).
+    LaunchedEffect(input, draftLoaded) {
+        if (!draftLoaded) return@LaunchedEffect
+        delay(400)
+        if (editing != null) return@LaunchedEffect
+        withContext(Dispatchers.IO) { DraftStore(ctx).set(chatKey, input) }
+    }
+    // Časované ztlumení po vypršení zhasne indikátor (jako 1:1).
+    LaunchedEffect(mutedUntil) {
+        val until = mutedUntil ?: return@LaunchedEffect
+        if (until == MuteStore.INDEFINITE) return@LaunchedEffect
+        val remaining = until - System.currentTimeMillis()
+        if (remaining > 0) {
+            delay(remaining)
+            withContext(Dispatchers.IO) { MuteStore.unmute(ctx, chatKey) }
+            mutedUntil = null
+        }
+    }
+    val muted = com.jelenxp.cryptochat.chat.isMutedAt(mutedUntil, System.currentTimeMillis())
 
     // Je seznam „u dna"? Řídí skok-na-konec i auto-sledování nových zpráv.
     val atBottom by remember {
@@ -210,12 +261,23 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }.collect { scrolling -> if (!scrolling) stickToBottom = atBottom }
     }
+    // U dna = všechno viděno; počítadlo na tlačítku skoku ukáže jen novější příchozí.
+    LaunchedEffect(atBottom, messages) {
+        if (atBottom) seenUpTo = messages.maxOfOrNull { it.timestamp } ?: 0L
+    }
+    val newBelow = GroupChatScreenLogic.newIncomingSince(messages, seenUpTo)
 
     // Na popředí: potlač notifikaci a přenačítej historii + jména (příjem dělá služba).
     LaunchedEffect(groupId) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             ActiveChat.currentGroupId = groupId
             ChatNotifications.cancelGroupMessage(ctx, groupId)
+            // Otevřeno = přečteno; počet si zapamatuj pro čáru „Nové zprávy".
+            withContext(Dispatchers.IO) {
+                val u = GroupUnread.get(ctx, groupId)
+                if (u > 0) unreadAtOpen = u
+                GroupUnread.markRead(ctx, groupId)
+            }
             // Příjem dělá JEN služba - zajisti, že běží a hned rozjede smyčku téhle skupiny
             // (jako 1:1; dřív skupina sama službu nebudila, audit skupin bod 16).
             val urls = SettingsRepository(ctx).getRelayUrls()
@@ -295,11 +357,15 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         // SYNCHRONNÍ vyprázdnění (ne async `input = ""`) - viz IncognitoTextFieldController.
         composerController.clear()
         input = ""
+        unreadAtOpen = 0 // po vlastní odpovědi už čára „Nové zprávy" nedává smysl
         val reply = replyTo?.msgIdHex
         replyTo = null // optimisticky zavři náhled odpovědi
         scope.launch {
             val url = SettingsRepository(ctx).getRelayUrl()
-            val r = withContext(Dispatchers.IO) { GroupSync.sendText(ctx, group, text, url, System.currentTimeMillis(), reply) }
+            val r = withContext(Dispatchers.IO) {
+                DraftStore(ctx).clear(chatKey) // okamžitě, ne až po debounce
+                GroupSync.sendText(ctx, group, text, url, System.currentTimeMillis(), reply)
+            }
             reload()
             if (r.sent == 0 && r.failed > 0) Toast.makeText(ctx, messageFailed, Toast.LENGTH_LONG).show()
         }
@@ -423,7 +489,20 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                         ) {
                             ContactAvatar(name = group.name, avatarPath = group.avatarPath, size = 32.dp)
                             Column(modifier = Modifier.padding(start = 10.dp)) {
-                                Text(group.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        group.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (muted) {
+                                        Icon(
+                                            Icons.Default.NotificationsOff,
+                                            contentDescription = stringResource(R.string.muted_content_desc),
+                                            modifier = Modifier.padding(start = 4.dp).size(16.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                                 Text(
                                     stringResource(R.string.group_member_count, group.members().size),
                                     style = MaterialTheme.typography.bodySmall,
@@ -443,7 +522,23 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                 onClick = { menuOpen = false; searchQuery = ""; searchMode = true }
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(if (muted) R.string.menu_unmute else R.string.menu_mute)) },
+                                leadingIcon = {
+                                    Icon(if (muted) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    if (muted) {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { MuteStore.unmute(ctx, chatKey) }
+                                            mutedUntil = null
+                                        }
+                                    } else showMuteDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.group_open_detail)) },
+                                leadingIcon = { Icon(Icons.Default.Groups, contentDescription = null) },
                                 onClick = { menuOpen = false; navController.navigate("group_detail/$groupId") }
                             )
                             DropdownMenuItem(
@@ -472,11 +567,13 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
+                        // Těsné mezery v bloku jednoho odesílatele, větší mezi bloky (padding v bublině).
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.Bottom)
                     ) {
                         items(rows, key = { it.key }) { row ->
                             when (row) {
                                 is GroupChatRows.Row.Day -> ChatDayDivider(row.epochDay)
+                                is GroupChatRows.Row.Unread -> UnreadDividerRow()
                                 is GroupChatRows.Row.Msg -> {
                                     val m = row.message
                                     if (m.isSystem) {
@@ -492,6 +589,8 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                         GroupMessageBubble(
                                             message = m,
                                             senderName = m.senderMemberIdHex?.let { names[it] },
+                                            firstInRun = row.firstInRun,
+                                            lastInRun = row.lastInRun,
                                             myMemberId = group.myMemberId,
                                             quoted = quote.message,
                                             quotedMissing = quote.missing,
@@ -519,7 +618,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                 }
                 if (!atBottom && !searchMode && rows.isNotEmpty()) {
                     JumpToBottomButton(
-                        count = 0,
+                        count = newBelow,
                         onClick = { scope.launch { listState.animateScrollToItem(rows.lastIndex, SCROLL_BOTTOM_OFFSET); stickToBottom = true } },
                         modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
                     )
@@ -538,7 +637,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                 // Vstupní řádek — sdílený rám; skupina zatím dodá jen galerii (a jen mimo úpravu).
                 MessageComposerRow(
                     input = input,
-                    onInputChange = { input = it },
+                    onInputChange = { if (it != input) userTouchedInput = true; input = it },
                     hint = stringResource(R.string.chat_input_hint),
                     inputEnabled = true,
                     sendEnabled = input.isNotBlank(),
@@ -566,6 +665,19 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                 )
             }
         }
+    }
+
+    if (showMuteDialog) {
+        MuteDurationDialog(
+            onPick = { until ->
+                showMuteDialog = false
+                scope.launch {
+                    withContext(Dispatchers.IO) { MuteStore.mute(ctx, chatKey, until) }
+                    mutedUntil = until
+                }
+            },
+            onDismiss = { showMuteDialog = false }
+        )
     }
 
     if (showLeaveDialog) {
@@ -619,6 +731,8 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
 private fun GroupMessageBubble(
     message: GroupChatMessage,
     senderName: String?,
+    firstInRun: Boolean,
+    lastInRun: Boolean,
     myMemberId: String,
     quoted: GroupChatMessage?,
     quotedMissing: Boolean,
@@ -654,13 +768,22 @@ private fun GroupMessageBubble(
 
     val rowBg = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f) else highlightBg
 
-    Column(modifier = Modifier.fillMaxWidth().background(rowBg).padding(vertical = 2.dp)) {
-        if (!outgoing && senderName != null) {
+    val senderColor = senderColorFor(message.senderMemberIdHex)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (firstInRun) 6.dp else 0.dp)
+            .background(rowBg)
+            .padding(vertical = 1.dp)
+    ) {
+        // Jméno jen nad PRVNÍ zprávou bloku a v barvě odesílatele (jako běžné messengery).
+        if (!outgoing && firstInRun) {
             Text(
-                senderName,
+                senderName ?: stringResource(R.string.group_reply_member),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp, bottom = 1.dp)
+                fontWeight = FontWeight.SemiBold,
+                color = senderColor,
+                modifier = Modifier.padding(start = SENDER_AVATAR_SIZE + 8.dp + 12.dp, bottom = 2.dp)
             )
         }
         Row(
@@ -686,8 +809,15 @@ private fun GroupMessageBubble(
                         dragX = next
                     }
                 },
-            horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start
+            horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Bottom
         ) {
+            // Avatar odesílatele u POSLEDNÍ zprávy bloku (u ostatních jen místo, ať bubliny lícují).
+            if (!outgoing) {
+                if (lastInRun) SenderAvatar(senderName ?: "?", senderColor)
+                else Spacer(Modifier.width(SENDER_AVATAR_SIZE))
+                Spacer(Modifier.width(8.dp))
+            }
             Box {
                 ChatBubbleContent(
                     outgoing = outgoing,
@@ -745,8 +875,47 @@ private fun GroupMessageBubble(
             }
         }
         if (message.reactions.isNotEmpty() && !deleted) {
-            ChatReactionChips(message.reactions.values.toList(), outgoing)
+            Row {
+                if (!outgoing) Spacer(Modifier.width(SENDER_AVATAR_SIZE + 8.dp))
+                ChatReactionChips(message.reactions.values.toList(), outgoing)
+            }
         }
+    }
+}
+
+private val SENDER_AVATAR_SIZE = 28.dp
+
+/** Paleta barev jmen odesílatelů (světlý / tmavý motiv), čitelná na obou podkladech. */
+private val SENDER_COLORS_LIGHT = listOf(
+    Color(0xFFC2185B), Color(0xFF7B1FA2), Color(0xFF3949AB), Color(0xFF0277BD),
+    Color(0xFF00796B), Color(0xFF558B2F), Color(0xFFE65100), Color(0xFF6D4C41),
+)
+private val SENDER_COLORS_DARK = listOf(
+    Color(0xFFF48FB1), Color(0xFFCE93D8), Color(0xFF9FA8DA), Color(0xFF81D4FA),
+    Color(0xFF80CBC4), Color(0xFFC5E1A5), Color(0xFFFFCC80), Color(0xFFBCAAA4),
+)
+
+/** Stálá barva člena (podle memberId) v paletě aktuálního motivu. */
+@Composable
+private fun senderColorFor(memberIdHex: String?): Color {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val palette = if (dark) SENDER_COLORS_DARK else SENDER_COLORS_LIGHT
+    return palette[GroupChatRows.senderColorIndex(memberIdHex, palette.size)]
+}
+
+/** Malý kruhový avatar odesílatele: iniciála na barvě člena. */
+@Composable
+private fun SenderAvatar(name: String, color: Color) {
+    Box(
+        modifier = Modifier.size(SENDER_AVATAR_SIZE).clip(CircleShape).background(color.copy(alpha = 0.22f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = color
+        )
     }
 }
 

@@ -57,6 +57,11 @@ import com.jelenxp.cryptochat.chat.ChatMessage
 import com.jelenxp.cryptochat.chat.ChatRepository
 import com.jelenxp.cryptochat.chat.DraftStore
 import com.jelenxp.cryptochat.chat.Group
+import com.jelenxp.cryptochat.chat.GroupMemberNames
+import com.jelenxp.cryptochat.chat.GroupUnread
+import com.jelenxp.cryptochat.chat.MuteStore
+import androidx.compose.runtime.produceState
+import androidx.compose.material.icons.filled.NotificationsOff
 import com.jelenxp.cryptochat.chat.GroupChatMessage
 import com.jelenxp.cryptochat.chat.GroupChatRepository
 import com.jelenxp.cryptochat.chat.RelayConn
@@ -97,6 +102,7 @@ private var previewCache: Map<String, Pair<ChatMessage?, Int>> = emptyMap()
  * pořadí nemění a animace přesunu se přehraje jen při SKUTEČNÉ změně.
  */
 private var groupPreviewCache: Map<String, GroupChatMessage?> = emptyMap()
+private var groupUnreadCache: Map<String, Int> = emptyMap()
 
 @Composable
 fun MainScreen(navController: NavController, viewModel: ContactsViewModel, groupsViewModel: GroupsViewModel) {
@@ -110,6 +116,8 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
     var deleteTarget by remember { mutableStateOf<Contact?>(null) }
     // „+" nabízí Nový kontakt / Nová skupina (mixed seznam níž).
     var showAddChooser by remember { mutableStateOf(false) }
+    var groupQuickActions by remember { mutableStateOf<Group?>(null) }
+    var groupLeaveTarget by remember { mutableStateOf<Group?>(null) }
     LaunchedEffect(Unit) { viewModel.refresh(); groupsViewModel.refresh() }
 
     // Spojení se serverem chatu se testuje samo - po startu appky i po návratu
@@ -179,14 +187,18 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
         }
     }
 
-    // Náhledy skupin (poslední zpráva) — pro řazení a podtitul v seznamu. Skupiny
-    // zatím nemají čítač nepřečtených, takže jen poslední zpráva. Čte se mimo hlavní
-    // vlákno, obnova jednou za 5 s na popředí (jako u kontaktů).
+    // Náhledy skupin (poslední zpráva + nepřečtené) — pro řazení, podtitul a odznak. Čte se
+    // mimo hlavní vlákno; obnova po 5 s na popředí a HNED při změně počítadla nepřečtených.
     var groupPreviews by remember { mutableStateOf(groupPreviewCache) }
-    LaunchedEffect(groups) {
+    var groupUnread by remember { mutableStateOf(groupUnreadCache) }
+    var groupNames by remember { mutableStateOf<Map<String, Map<String, String>>>(emptyMap()) }
+    val unreadVersion by GroupUnread.version.collectAsState()
+    LaunchedEffect(groups, unreadVersion) {
         val groupRepo = GroupChatRepository(context)
         fun snapshot() = groups.associate { g -> g.groupId to groupRepo.getMessages(g.groupId).lastOrNull() }
-        withContext(Dispatchers.IO) { snapshot() }.also { groupPreviews = it; groupPreviewCache = it }
+        fun unread() = groups.associate { g -> g.groupId to GroupUnread.get(context, g.groupId) }
+        withContext(Dispatchers.IO) { Triple(snapshot(), unread(), groups.associate { it.groupId to GroupMemberNames.resolvedNames(context, it) }) }
+            .also { (p, u, n) -> groupPreviews = p; groupPreviewCache = p; groupUnread = u; groupUnreadCache = u; groupNames = n }
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 delay(5000)
@@ -199,8 +211,8 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
     // Kontakty i skupiny se MÍCHAJÍ do jednoho seznamu seřazeného podle poslední
     // aktivity (jako běžný messenger). Sloučení/řazení/filtr je v testovaném
     // MainScreenLogic.mergeHome (pravidlo 2), ne v composable.
-    val homeItems = remember(contacts, groups, previews, groupPreviews, drafts, query) {
-        MainScreenLogic.mergeHome(contacts, previews, drafts, groups, groupPreviews, query)
+    val homeItems = remember(contacts, groups, previews, groupPreviews, drafts, query, groupUnread) {
+        MainScreenLogic.mergeHome(contacts, previews, drafts, groups, groupPreviews, query, groupUnread)
     }
 
     val errorDeleteFailed = stringResource(R.string.error_delete_failed)
@@ -304,9 +316,13 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
                                 is MainScreenLogic.HomeItem.G -> GroupCard(
                                     group = item.group,
                                     lastMessage = item.last,
+                                    unread = item.unread,
+                                    draft = item.draft,
+                                    names = groupNames[item.group.groupId] ?: emptyMap(),
                                     innerPadding = spacing.cardInner,
                                     modifier = Modifier.animateItemPlacement(),
-                                    onClick = { navController.navigate("group_chat/${item.group.groupId}") }
+                                    onClick = { navController.navigate("group_chat/${item.group.groupId}") },
+                                    onLongClick = { groupQuickActions = item.group }
                                 )
                             }
                         }
@@ -356,6 +372,45 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
         )
     }
 
+    // Rychlé akce skupiny po dlouhém stisku (jako u kontaktu).
+    groupQuickActions?.let { g ->
+        AlertDialog(
+            onDismissRequest = { groupQuickActions = null },
+            title = { Text(g.name) },
+            text = {
+                Column {
+                    QuickRow(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.menu_open)) {
+                        groupQuickActions = null
+                        navController.navigate("group_chat/${g.groupId}")
+                    }
+                    QuickRow(Icons.Default.Groups, stringResource(R.string.group_open_detail)) {
+                        groupQuickActions = null
+                        navController.navigate("group_detail/${g.groupId}")
+                    }
+                    QuickRow(Icons.Default.Delete, stringResource(R.string.group_leave), MaterialTheme.colorScheme.error) {
+                        groupQuickActions = null
+                        groupLeaveTarget = g
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { groupQuickActions = null }) { Text(stringResource(R.string.btn_cancel)) } }
+        )
+    }
+    groupLeaveTarget?.let { g ->
+        AlertDialog(
+            onDismissRequest = { groupLeaveTarget = null },
+            title = { Text(stringResource(R.string.group_leave)) },
+            text = { Text(stringResource(R.string.group_leave_confirm)) },
+            confirmButton = {
+                TextButton(onClick = { groupLeaveTarget = null; groupsViewModel.deleteGroup(g.groupId) }) {
+                    Text(stringResource(R.string.group_leave), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { groupLeaveTarget = null }) { Text(stringResource(R.string.btn_cancel)) } }
+        )
+    }
+
     // „+" chooser: Nový kontakt / Nová skupina.
     if (showAddChooser) {
         AlertDialog(
@@ -379,24 +434,33 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
 }
 
 /**
- * Karta skupiny v hlavním seznamu — vizuálně shodná s [ContactCard] (avatar, název,
- * náhled poslední zprávy, čas). Skupiny zatím nemají čítač nepřečtených, takže bez
- * odznaku; místo zámku (klíč je vždy) ukáže u prázdné skupiny ikonu skupiny.
+ * Karta skupiny v hlavním seznamu — vizuálně i chováním shodná s [ContactCard]: avatar,
+ * název, náhled poslední zprávy (nebo koncept), čas, odznak nepřečtených, tučný text
+ * u nepřečtené, ikona ztlumení a dlouhý stisk → rychlé akce.
  */
 @Composable
 private fun GroupCard(
     group: Group,
     lastMessage: GroupChatMessage?,
+    unread: Int,
+    draft: String?,
+    names: Map<String, String>,
     innerPadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
-    val senderNames = remember(group.rosterBytesBase64) { group.members().associate { it.memberIdHex to it.displayName } }
+    val context = LocalContext.current
+    val isUnread = unread > 0
+    val muted by produceState(false, group.groupId, unread) {
+        value = withContext(Dispatchers.IO) { MuteStore.isMuted(context, GroupUnread.chatKey(group.groupId)) }
+    }
+    val rosterNames = remember(group.rosterBytesBase64) { group.members().associate { it.memberIdHex to it.displayName } }
     AppCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Row(
             modifier = Modifier.padding(innerPadding),
@@ -405,37 +469,53 @@ private fun GroupCard(
         ) {
             ContactAvatar(name = group.name, avatarPath = group.avatarPath, size = 44.dp)
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = group.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val subtitle = when {
-                    lastMessage == null -> stringResource(R.string.chat_preview_none)
-                    // Systémová událost členství jako náhled (bez „kdo:" prefixu).
-                    lastMessage.kind == GroupChatMessage.Kind.SYSTEM_JOIN ->
-                        if (lastMessage.senderMemberIdHex == group.myMemberId) stringResource(R.string.group_system_you_joined)
-                        else stringResource(R.string.group_system_joined, lastMessage.text)
-                    lastMessage.kind == GroupChatMessage.Kind.SYSTEM_LEAVE ->
-                        stringResource(R.string.group_system_left, lastMessage.text)
-                    else -> {
-                        val body = if (lastMessage.kind == GroupChatMessage.Kind.IMAGE)
-                            stringResource(R.string.chat_preview_photo) else lastMessage.text
-                        if (lastMessage.outgoing) {
-                            stringResource(R.string.chat_last_you, body)
-                        } else {
-                            val who = lastMessage.senderMemberIdHex?.let { senderNames[it] }
-                            if (who != null) "$who: $body" else body
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (isUnread) FontWeight.Bold else null,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (muted) {
+                        Icon(
+                            Icons.Default.NotificationsOff,
+                            contentDescription = stringResource(R.string.muted_content_desc),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 6.dp).size(16.dp)
+                        )
                     }
                 }
+                val s = MainScreenLogic.groupSubtitle(lastMessage, draft, group.myMemberId, names.ifEmpty { rosterNames })
+                val you = stringResource(R.string.chat_last_you, "%s")
+                fun prefixed(who: String?, body: String) = when {
+                    who == null -> you.replace("%s", body)
+                    who.isEmpty() -> body
+                    else -> "$who: $body"
+                }
+                val subtitle = when (s) {
+                    MainScreenLogic.GroupSubtitle.NoMessages -> stringResource(R.string.chat_preview_none)
+                    is MainScreenLogic.GroupSubtitle.Draft -> stringResource(R.string.chat_preview_draft, s.text)
+                    is MainScreenLogic.GroupSubtitle.Joined ->
+                        if (s.you) stringResource(R.string.group_system_you_joined) else stringResource(R.string.group_system_joined, s.name)
+                    is MainScreenLogic.GroupSubtitle.Left -> stringResource(R.string.group_system_left, s.name)
+                    is MainScreenLogic.GroupSubtitle.Deleted -> prefixed(s.who, stringResource(R.string.chat_message_deleted))
+                    is MainScreenLogic.GroupSubtitle.Last ->
+                        prefixed(s.who, if (s.isImage) stringResource(R.string.chat_preview_photo) else s.text)
+                }
+                val isDraft = s is MainScreenLogic.GroupSubtitle.Draft
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = when {
+                        isDraft -> MaterialTheme.colorScheme.primary
+                        isUnread -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    fontWeight = if (isUnread) FontWeight.SemiBold else null
                 )
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -443,10 +523,12 @@ private fun GroupCard(
                     Text(
                         text = formatPreviewTime(lastMessage.timestamp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when {
+                    isUnread -> UnreadBadge(unread)
+                    lastMessage == null -> Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

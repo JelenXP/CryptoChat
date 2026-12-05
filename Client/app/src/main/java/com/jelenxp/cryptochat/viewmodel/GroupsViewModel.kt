@@ -118,6 +118,11 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
             runCatching { ReplayGuard.clear(ctx, groupId) }
             runCatching { BlobQuarantine.clear(ctx, groupId) }
             runCatching { com.jelenxp.cryptochat.ui.util.AvatarStore.deleteAvatars(ctx, groupId) }
+            val key = com.jelenxp.cryptochat.chat.GroupUnread.chatKey(groupId)
+            runCatching { com.jelenxp.cryptochat.chat.GroupUnread.clear(ctx, groupId) }
+            runCatching { com.jelenxp.cryptochat.chat.MuteStore.clear(ctx, key) }
+            runCatching { com.jelenxp.cryptochat.chat.DraftStore(ctx).clear(key) }
+            runCatching { com.jelenxp.cryptochat.chat.ChatNotifications.cancelGroupMessage(ctx, groupId) }
             _groups.value = store.getGroups()
         }
         refresh()

@@ -51,7 +51,12 @@ object MainScreenLogic {
             override val activity get() = preview?.first?.timestamp ?: Long.MIN_VALUE
         }
 
-        data class G(val group: Group, val last: GroupChatMessage?) : HomeItem {
+        data class G(
+            val group: Group,
+            val last: GroupChatMessage?,
+            val unread: Int = 0,
+            val draft: String? = null,
+        ) : HomeItem {
             override val key get() = "g_${group.groupId}"
             override val activity get() = last?.timestamp ?: Long.MIN_VALUE
         }
@@ -70,6 +75,7 @@ object MainScreenLogic {
         groups: List<Group>,
         groupPreviews: Map<String, GroupChatMessage?>,
         query: String,
+        groupUnread: Map<String, Int> = emptyMap(),
     ): List<HomeItem> {
         val lastActivity = previews.mapValues { it.value.first?.timestamp ?: Long.MIN_VALUE }
         val contactItems = filterContacts(sortByActivity(contacts, lastActivity), query)
@@ -77,7 +83,12 @@ object MainScreenLogic {
         val q = query.trim()
         val groupItems = groups
             .filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
-            .map { HomeItem.G(it, groupPreviews[it.groupId]) }
+            .map {
+                HomeItem.G(
+                    it, groupPreviews[it.groupId], groupUnread[it.groupId] ?: 0,
+                    drafts[com.jelenxp.cryptochat.chat.GroupUnread.chatKey(it.groupId)],
+                )
+            }
         return (contactItems + groupItems).sortedByDescending { it.activity }
     }
 
@@ -128,5 +139,41 @@ object MainScreenLogic {
             fromMe = lastMessage.outgoing
         )
         else -> Subtitle.NoMessages
+    }
+
+    /** Co ukázat jako podtitulek SKUPINY v seznamu (překlad na text je v composable). */
+    sealed interface GroupSubtitle {
+        data object NoMessages : GroupSubtitle
+        data class Draft(val text: String) : GroupSubtitle
+        /** „X se připojil(a)" / „Připojili jste se" ([you]). */
+        data class Joined(val you: Boolean, val name: String) : GroupSubtitle
+        data class Left(val name: String) : GroupSubtitle
+        /** Smazaná zpráva - [who] = jméno odesílatele, null = já. */
+        data class Deleted(val who: String?) : GroupSubtitle
+        /** Běžná zpráva; [who] = null → moje („Vy:"), jinak jméno (nebo prázdné = neznámý). */
+        data class Last(val who: String?, val isImage: Boolean, val text: String) : GroupSubtitle
+    }
+
+    /**
+     * Podtitulek skupiny. Priorita jako u 1:1: koncept > poslední zpráva. Smazaná
+     * poslední zpráva se ukáže jako „smazáno", ne jako „Jméno: " s prázdným tělem
+     * (audit skupin bod 13). Jména odesílatelů jsou [names] (lokální kontakt má přednost).
+     */
+    fun groupSubtitle(
+        last: GroupChatMessage?,
+        draft: String?,
+        myMemberId: String,
+        names: Map<String, String>,
+    ): GroupSubtitle {
+        if (!draft.isNullOrBlank()) return GroupSubtitle.Draft(draft)
+        if (last == null) return GroupSubtitle.NoMessages
+        val who = if (last.outgoing) null else (last.senderMemberIdHex?.let { names[it] } ?: "")
+        return when {
+            last.kind == GroupChatMessage.Kind.SYSTEM_JOIN ->
+                GroupSubtitle.Joined(last.senderMemberIdHex == myMemberId, last.text)
+            last.kind == GroupChatMessage.Kind.SYSTEM_LEAVE -> GroupSubtitle.Left(last.text)
+            last.deleted -> GroupSubtitle.Deleted(who)
+            else -> GroupSubtitle.Last(who, last.kind == GroupChatMessage.Kind.IMAGE, last.text)
+        }
     }
 }
