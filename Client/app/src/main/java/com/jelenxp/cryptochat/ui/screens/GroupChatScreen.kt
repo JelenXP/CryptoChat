@@ -60,6 +60,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -73,6 +76,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -448,6 +453,35 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
         }
     }
 
+    val fileFailed = stringResource(R.string.chat_file_failed)
+    fun sendFile(uri: Uri) {
+        val reply = replyTo?.msgIdHex
+        replyTo = null
+        scope.launch {
+            val url = SettingsRepository(ctx).getRelayUrl()
+            // Nahrání (až 25 MB přes Tor) běží mimo UI; zpráva se v historii objeví hned
+            // jako „Odesílá se" a periodický reload ji dorovná.
+            val r = withContext(Dispatchers.IO) { GroupSync.sendFile(ctx, group, uri, url, System.currentTimeMillis(), reply) }
+            reload()
+            if (r == null) Toast.makeText(ctx, fileFailed, Toast.LENGTH_LONG).show()
+            else if (r.sent == 0 && r.failed > 0) Toast.makeText(ctx, messageFailed, Toast.LENGTH_LONG).show()
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sendFile(uri)
+    }
+
+    val requestFailed = stringResource(R.string.group_file_request_failed)
+    fun requestFile(m: GroupChatMessage) {
+        val sender = m.senderMemberIdHex ?: return
+        scope.launch {
+            val url = SettingsRepository(ctx).getRelayUrl()
+            val ok = withContext(Dispatchers.IO) { GroupSync.requestFile(ctx, group, m.msgIdHex, sender, url, System.currentTimeMillis()) }
+            reload()
+            if (!ok) Toast.makeText(ctx, requestFailed, Toast.LENGTH_LONG).show()
+        }
+    }
+
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) sendImage(uri)
     }
@@ -650,6 +684,7 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                             onDismissReactions = { selectedIds = emptySet() },
                                             onRetry = { retry(m) },
                                             onImageClick = { m.mediaPath?.let { fullscreenImagePath = it } },
+                                            onRequestFile = { requestFile(m) },
                                             mentionNames = mentionNames,
                                             myNames = myMentionNames
                                         )
@@ -732,6 +767,11 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
                                             attachMenu = false
                                             galleryLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                         }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.attach_file)) },
+                                        leadingIcon = { Icon(Icons.Default.AttachFile, contentDescription = null) },
+                                        onClick = { attachMenu = false; fileLauncher.launch(arrayOf("*/*")) }
                                     )
                                 }
                             }
@@ -873,6 +913,7 @@ private fun GroupMessageBubble(
     onDismissReactions: () -> Unit,
     onRetry: () -> Unit,
     onImageClick: () -> Unit,
+    onRequestFile: () -> Unit = {},
     mentionNames: Collection<String> = emptyList(),
     myNames: Collection<String> = emptyList(),
 ) {
@@ -963,10 +1004,10 @@ private fun GroupMessageBubble(
                             )
                         }
                     } else null,
-                    media = if (message.kind == GroupChatMessage.Kind.IMAGE) {
-                        { _ -> GroupImage(message.mediaPath) }
+                    media = if (message.kind == GroupChatMessage.Kind.IMAGE || message.kind == GroupChatMessage.Kind.FILE) {
+                        { tColor -> GroupAttachment(message, tColor, onRequestFile) }
                     } else null,
-                    tapOpensMedia = message.kind == GroupChatMessage.Kind.IMAGE,
+                    tapOpensMedia = message.kind == GroupChatMessage.Kind.IMAGE && message.mediaPath != null,
                     onLongPress = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onSelect() },
                     onTapInSelection = if (selectionMode) onTapInSelection else null,
                     // Double-tap přes sdílenou (testovanou) logiku jako 1:1: jakoukoli
@@ -1050,7 +1091,64 @@ private fun SenderAvatar(name: String, color: Color) {
 private fun groupQuotedSummary(message: GroupChatMessage): String = when {
     message.deleted -> stringResource(R.string.chat_message_deleted)
     message.kind == GroupChatMessage.Kind.IMAGE -> stringResource(R.string.chat_reply_photo)
+    message.kind == GroupChatMessage.Kind.FILE -> "📎 " + message.text.ifBlank { stringResource(R.string.chat_reply_file) }
     else -> message.text
+}
+
+/**
+ * Příloha ve skupině (fotka/soubor) podle [GroupChatScreenLogic.attachmentState]:
+ * hotová fotka se ukáže, hotový soubor jde klepnutím otevřít, jinak stav stahování
+ * nebo vypršení s tlačítkem „Požádat o znovu odeslání".
+ */
+@Composable
+private fun GroupAttachment(message: GroupChatMessage, textColor: Color, onRequestFile: () -> Unit) {
+    val ctx = LocalContext.current
+    val state = GroupChatScreenLogic.attachmentState(message)
+    val isImage = message.kind == GroupChatMessage.Kind.IMAGE
+    if (isImage && (state == GroupChatScreenLogic.Attachment.READY || state == GroupChatScreenLogic.Attachment.MISSING)) {
+        GroupImage(message.mediaPath)
+        return
+    }
+    val size = message.file?.size?.takeIf { it > 0 }?.let { android.text.format.Formatter.formatShortFileSize(ctx, it) }
+    val title = if (isImage) stringResource(R.string.chat_reply_photo) else message.text.ifBlank { stringResource(R.string.chat_reply_file) }
+    val path = message.mediaPath
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .widthIn(max = 260.dp)
+            .then(
+                if (state == GroupChatScreenLogic.Attachment.READY && path != null) Modifier.clickable {
+                    ChatMediaStore.openFile(ctx, path, message.file?.mime?.ifBlank { null })
+                } else Modifier
+            )
+    ) {
+        Icon(
+            if (isImage) Icons.Default.Image else Icons.Default.InsertDriveFile,
+            contentDescription = null, tint = textColor, modifier = Modifier.size(30.dp)
+        )
+        Column {
+            Text(title, color = textColor, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val sub = when (state) {
+                GroupChatScreenLogic.Attachment.DOWNLOADING -> stringResource(R.string.group_file_downloading)
+                GroupChatScreenLogic.Attachment.EXPIRED -> stringResource(R.string.group_file_expired)
+                GroupChatScreenLogic.Attachment.REQUESTED -> stringResource(R.string.group_file_requested)
+                else -> null
+            }
+            val line = listOfNotNull(size, sub).joinToString(" · ")
+            if (line.isNotEmpty()) {
+                Text(line, color = textColor.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+            }
+            if (state == GroupChatScreenLogic.Attachment.DOWNLOADING) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
+            if (state == GroupChatScreenLogic.Attachment.EXPIRED) {
+                TextButton(onClick = onRequestFile, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text(stringResource(R.string.group_file_request))
+                }
+            }
+        }
+    }
 }
 
 /** Mapování stavu skupinové zprávy na sdílený [BubbleStatus] pro fajfku (jako 1:1). */

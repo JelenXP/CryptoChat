@@ -100,8 +100,149 @@ object GroupSync {
     fun sendText(context: Context, group: Group, text: String, baseUrl: String, nowMs: Long, replyToMsgIdHex: String? = null): SendResult =
         send(context, group, GroupEnvelope.KIND_TEXT, text.toByteArray(Charsets.UTF_8), text, null, GroupChatMessage.Kind.TEXT, baseUrl, nowMs, replyToMsgIdHex)
 
+    /**
+     * Fotka jako SDÍLENÁ příloha ([GroupSharedFile]): nahraje se jednou, členům jde jen
+     * manifest. [mediaPath] = už uložená (at rest šifrovaná) kopie; null = uložení selhalo.
+     */
     fun sendImage(context: Context, group: Group, bytes: ByteArray, mediaPath: String?, baseUrl: String, nowMs: Long, replyToMsgIdHex: String? = null): SendResult =
-        send(context, group, GroupEnvelope.KIND_IMAGE, bytes, "", mediaPath, GroupChatMessage.Kind.IMAGE, baseUrl, nowMs, replyToMsgIdHex)
+        sendShared(context, group, GroupChatMessage.Kind.IMAGE, "", mediaPath, "image/jpeg", bytes.size.toLong(), baseUrl, nowMs, replyToMsgIdHex)
+
+    /**
+     * Soubor (dokument, video…) jako sdílená příloha. Zkopíruje ho k sobě (šifrovaně),
+     * nahraje jednou a členům rozešle manifest. Null = nejde přečíst / nad [GroupSharedFile.MAX_BYTES].
+     */
+    fun sendFile(context: Context, group: Group, uri: android.net.Uri, baseUrl: String, nowMs: Long, replyToMsgIdHex: String? = null): SendResult? {
+        val info = ChatMediaStore.fileInfo(context, uri) ?: return null
+        if (info.size > GroupSharedFile.MAX_BYTES) return null
+        val path = GroupMediaStore.copyIn(context, group.groupId, uri, info.name) ?: return null
+        val size = MediaVault.plainSize(context, java.io.File(path))
+        if (size !in 1..GroupSharedFile.MAX_BYTES) {
+            runCatching { java.io.File(path).delete() }
+            return null
+        }
+        return sendShared(context, group, GroupChatMessage.Kind.FILE, GroupMediaStore.safeDisplayName(info.name), path, info.mimeType, size, baseUrl, nowMs, replyToMsgIdHex)
+    }
+
+    /**
+     * Jak dlouho se smí znovu použít poslední nahrání přílohy (kousky žijí na relayi 24 h
+     * od zápisu). Rezerva 4 h, ať má příjemce čas stáhnout, než kousky vyprší.
+     */
+    internal const val REUSE_UPLOAD_MS = 20L * 60 * 60 * 1000
+
+    /**
+     * Na ŽÁDOST o znovu nahrání se poslední nahrání použije jen když je čerstvé — žádost
+     * znamená, že kousky u žadatele chyběly (vypršely / relay restartoval). Zároveň
+     * strop: insider nevynutí víc než jedno nahrání za tuhle dobu.
+     */
+    internal const val REQUEST_REUSE_MS = 10L * 60 * 1000
+
+    private val uploadLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    internal fun sendShared(
+        context: Context, group: Group, chatKind: GroupChatMessage.Kind, text: String,
+        mediaPath: String?, mime: String, size: Long, baseUrl: String, nowMs: Long, replyToMsgIdHex: String?,
+    ): SendResult {
+        val group = fresh(context, group)
+        if (group.isEnded) return SendResult("", 0, 0)
+        val msgId = GroupCrypto.randomMsgId()
+        val recipients = group.otherMembers().map { it.memberIdHex }
+        val ref = GroupFileRef(mime = mime, size = size, state = GroupFileRef.State.DONE)
+        if (mediaPath == null || size !in 1..GroupSharedFile.MAX_BYTES) {
+            repo(context).appendIfAbsent(
+                group.groupId,
+                GroupChatMessage(msgId, null, text, nowMs, GroupChatMessage.Status.FAILED, chatKind, mediaPath, replyToMsgIdHex = replyToMsgIdHex, file = ref)
+            )
+            return SendResult(msgId, 0, recipients.size)
+        }
+        if (repo(context).appendIfAbsent(
+                group.groupId,
+                GroupChatMessage(msgId, null, text, nowMs, GroupChatMessage.Status.SENDING, chatKind, mediaPath, recipients.toSet(), replyToMsgIdHex = replyToMsgIdHex, recipients = recipients.toSet(), file = ref)
+            ) == GroupChatRepository.AppendResult.FAILED
+        ) return SendResult(msgId, 0, recipients.size)
+        // Solo skupina: nikomu nic nenahrávej (nikdo by si kousky nestáhl).
+        if (recipients.isEmpty()) {
+            repo(context).setStatus(group.groupId, msgId, GroupChatMessage.Status.SENT)
+            return SendResult(msgId, 0, 0)
+        }
+        val manifest = ensureUploaded(context, group.groupId, msgId, baseUrl, nowMs, REUSE_UPLOAD_MS)
+        if (manifest == null) {
+            repo(context).setStatus(group.groupId, msgId, GroupChatMessage.Status.FAILED)
+            return SendResult(msgId, 0, recipients.size)
+        }
+        val ok = fanout(context, group, GroupEnvelope.KIND_FILE, manifest, msgId, nowMs, recipients, replyToMsgIdHex, baseUrl, nowMs)
+        val sent = ok.size
+        val status = GroupSendLogic.statusAfterFanout(sent, recipients.size - sent)
+        if (status != GroupChatMessage.Status.SENDING) repo(context).setStatus(group.groupId, msgId, status)
+        return SendResult(msgId, sent, recipients.size - sent)
+    }
+
+    /**
+     * Vrátí manifest MOJÍ přílohy [msgIdHex] — poslední nahrání, je-li mladší než
+     * [maxAgeMs], jinak ji nahraje znovu (nový klíč i schránky) a manifest uloží.
+     * Null = nejde (zpráva zmizela/smazána, soubor chybí, zápis na relay selhal).
+     * Per-zpráva zámek: UI retry a flushOutbox nesmí nahrávat totéž dvakrát naráz.
+     */
+    internal fun ensureUploaded(context: Context, groupId: String, msgIdHex: String, baseUrl: String, nowMs: Long, maxAgeMs: Long): ByteArray? =
+        synchronized(uploadLocks.getOrPut("$groupId:$msgIdHex") { Any() }) {
+            val r = repo(context)
+            val msg = r.getMessages(groupId).firstOrNull { it.outgoing && it.msgIdHex == msgIdHex } ?: return null
+            if (msg.deleted) return null
+            val ref = msg.file ?: return null
+            ref.manifestB64?.let { b64 ->
+                if (nowMs - ref.at in 0 until maxAgeMs) return runCatching { java.util.Base64.getDecoder().decode(b64) }.getOrNull()
+            }
+            val path = msg.mediaPath ?: return null
+            val file = java.io.File(path)
+            val size = MediaVault.plainSize(context, file)
+            if (size !in 1..GroupSharedFile.MAX_BYTES) return null
+            val media = if (msg.kind == GroupChatMessage.Kind.IMAGE) GroupSharedFile.MEDIA_IMAGE else GroupSharedFile.MEDIA_FILE
+            val manifest = try {
+                MediaVault.openRead(context, file)?.use { input ->
+                    GroupSharedFile.upload(
+                        media, size, msg.text, ref.mime,
+                        read = { n -> readExactly(input, n) },
+                        put = { box, blob -> transport.put(baseUrl, box, blob) },
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            } ?: return null
+            val bytes = GroupSharedFile.encode(manifest)
+            // Neuložený manifest nevadí — příště se jen nahraje znovu.
+            r.update(groupId, msgIdHex, null) { it.copy(file = it.file?.copy(manifestB64 = java.util.Base64.getEncoder().encodeToString(bytes), at = nowMs)) }
+            bytes
+        }
+
+    private fun readExactly(input: java.io.InputStream, n: Int): ByteArray {
+        val out = ByteArray(n)
+        var off = 0
+        while (off < n) {
+            val k = input.read(out, off, n - off)
+            if (k < 0) throw java.io.EOFException("Příloha je kratší, než se čekalo.")
+            off += k
+        }
+        return out
+    }
+
+    /**
+     * Zapečetí a rozešle jednu zprávu (kind/data) daným příjemcům se SPOLEČNÝM msgNo
+     * (stejně jako dřív `send`). Vrací memberId těch, u kterých zápis prošel.
+     */
+    private fun fanout(
+        context: Context, group: Group, kind: Byte, data: ByteArray, msgIdHex: String, timestamp: Long,
+        recipients: List<String>, replyToMsgIdHex: String?, baseUrl: String, nowMs: Long,
+    ): List<String> {
+        val epoch = group.groupEpoch
+        val msgNo = GroupSendCounter.next(context, group.groupId, epoch)
+        val msgKey = GroupCrypto.messageKeyAt(GroupCrypto.senderRootKey(group.gsBase64, group.groupId, group.myMemberId, epoch), msgNo)
+        val day = dayEpoch(nowMs)
+        val ok = ArrayList<String>(recipients.size)
+        for (r in recipients) {
+            val blob = GroupEnvelope.seal(kind, data, timestamp, msgNo, msgIdHex, msgKey, group.mySignPrivateKeyBase64, group.myMemberId, epoch, group.groupId, r, replyToMsgIdHex)
+            if (transport.put(baseUrl, GroupCrypto.inboxId(group.gsBase64, group.groupId, r, day), blob)) ok.add(r)
+        }
+        return ok
+    }
 
     private fun send(
         context: Context, group: Group, kind: Byte, data: ByteArray, text: String,
@@ -244,10 +385,17 @@ object GroupSync {
         val msgKey = GroupCrypto.messageKeyAt(
             GroupCrypto.senderRootKey(group.gsBase64, group.groupId, group.myMemberId, epoch), msgNo
         )
-        val kind = if (msg.kind == GroupChatMessage.Kind.IMAGE) GroupEnvelope.KIND_IMAGE else GroupEnvelope.KIND_TEXT
-        val data = if (msg.kind == GroupChatMessage.Kind.IMAGE)
-            (msg.mediaPath?.let { MediaVault.readBytes(context, it) } ?: return 0)
-        else msg.text.toByteArray(Charsets.UTF_8)
+        // Sdílená příloha: přepošli manifest (nahrání se znovupoužije, dokud kousky žijí).
+        // Stará fotka bez manifestu (před sdílenými přílohami) jde dál vcelku.
+        val (kind, data) = when {
+            msg.file != null -> GroupEnvelope.KIND_FILE to (
+                ensureUploaded(context, group.groupId, msgIdHex, baseUrl, nowMs, REUSE_UPLOAD_MS) ?: run {
+                    repo(context).setStatus(group.groupId, msgIdHex, GroupChatMessage.Status.FAILED)
+                    return 0
+                })
+            msg.kind == GroupChatMessage.Kind.IMAGE -> GroupEnvelope.KIND_IMAGE to (msg.mediaPath?.let { MediaVault.readBytes(context, it) } ?: return 0)
+            else -> GroupEnvelope.KIND_TEXT to msg.text.toByteArray(Charsets.UTF_8)
+        }
         val day = dayEpoch(nowMs)
         var sent = 0
         for (r in targets) {
@@ -414,6 +562,50 @@ object GroupSync {
                     GroupChatRepository.MutationResult.UPDATED -> { ReplayGuard.remember(context, gid, blob); Outcome.HANDLED }
                 }
             }
+            is GroupEnvelope.Opened.File -> {
+                val m = c.manifest
+                val manifestB64 = java.util.Base64.getEncoder().encodeToString(c.raw)
+                val ref = GroupFileRef(manifestB64, m.mime, m.size, nowMs, GroupFileRef.State.PENDING)
+                val chatKind = if (m.isImage) GroupChatMessage.Kind.IMAGE else GroupChatMessage.Kind.FILE
+                val text = if (m.isImage) "" else GroupMediaStore.safeDisplayName(m.name)
+                val msg = GroupChatMessage(ok.msgIdHex, ok.senderMemberIdHex, text, c.timestamp, GroupChatMessage.Status.SENT, chatKind, null, replyToMsgIdHex = ok.replyToMsgIdHex, file = ref)
+                when (r.appendIfAbsent(gid, msg)) {
+                    GroupChatRepository.AppendResult.ADDED -> {}
+                    GroupChatRepository.AppendResult.DUPLICATE -> {
+                        // Znovu nahraná příloha (po mé žádosti): nový manifest nahradí starý —
+                        // ale JEN u nestažené přílohy téhož druhu (text se v přílohu nezmění).
+                        val res = r.update(gid, ok.msgIdHex, ok.senderMemberIdHex) { cur ->
+                            val f = cur.file
+                            if (cur.deleted || cur.mediaPath != null || f == null || cur.kind != chatKind || f.manifestB64 == manifestB64) null
+                            else cur.copy(file = f.copy(manifestB64 = manifestB64, mime = m.mime, size = m.size, at = nowMs, state = GroupFileRef.State.PENDING))
+                        }
+                        if (res == GroupChatRepository.MutationResult.FAILED) return Outcome.FAILED_WRITE
+                    }
+                    GroupChatRepository.AppendResult.FAILED -> return Outcome.FAILED_WRITE
+                }
+                ReplayGuard.remember(context, gid, blob)
+                sendReceipt(context, group, ok.senderMemberIdHex, ok.msgIdHex, baseUrl, nowMs)
+                return Outcome.HANDLED
+            }
+            is GroupEnvelope.Opened.FileRequest -> {
+                // Žádost o znovu nahrání MOJÍ přílohy. Jen člen, kterému byla původně poslaná
+                // (jinak by nově přidaný člen žádostí vylákal přílohu z doby před svým příchodem).
+                // Samotné nahrání až v [processTransfers] — ne v rouře příjmu (trvá, a nesmí
+                // blokovat ACK). Neznámý cíl / smazaná / cizí → tiše zahodit.
+                val requester = ok.senderMemberIdHex
+                val res = r.update(gid, c.targetMsgIdHex, null) { cur ->
+                    val f = cur.file
+                    when {
+                        cur.deleted || f == null || cur.mediaPath == null -> null
+                        cur.recipients.isNotEmpty() && requester !in cur.recipients -> null
+                        requester in f.requestedBy -> null
+                        else -> cur.copy(file = f.copy(requestedBy = f.requestedBy + requester))
+                    }
+                }
+                if (res == GroupChatRepository.MutationResult.FAILED) return Outcome.FAILED_WRITE
+                ReplayGuard.remember(context, gid, blob)
+                return Outcome.HANDLED
+            }
             is GroupEnvelope.Opened.Text, is GroupEnvelope.Opened.Image -> {
                 val (chatKind, text, mediaPath) = when (c) {
                     is GroupEnvelope.Opened.Text -> Triple(GroupChatMessage.Kind.TEXT, c.text, null)
@@ -441,6 +633,136 @@ object GroupSync {
                 }
             }
         }
+    }
+
+    // --- sdílené přílohy: stahování a žádosti ---
+
+    /** Výsledek stažení jedné přílohy. */
+    internal enum class Download { DONE, EXPIRED, RETRY }
+
+    /**
+     * Po úspěšném pollu (volá služba): (1) obslouží žádosti o znovu nahrání MÝCH příloh,
+     * (2) stáhne čekající PŘÍCHOZÍ přílohy. Vrací počet změněných zpráv (UI se překreslí
+     * samo — čte historii periodicky).
+     */
+    fun processTransfers(context: Context, group: Group): Int {
+        val baseUrl = SettingsRepository(context).getRelayUrl()
+        if (baseUrl.isBlank()) return 0
+        return processTransfers(context, group, baseUrl, System.currentTimeMillis())
+    }
+
+    internal fun processTransfers(context: Context, group: Group, baseUrl: String, nowMs: Long): Int {
+        val group = fresh(context, group)
+        if (group.isEnded) return 0
+        val gid = group.groupId
+        val r = repo(context)
+        var changed = 0
+        val msgs = r.getMessages(gid)
+
+        // 1) Žádosti o znovu nahrání — jen členům, kteří ve skupině pořád jsou.
+        val roster = group.otherMembers().mapTo(HashSet()) { it.memberIdHex }
+        for (m in msgs) {
+            val f = m.file ?: continue
+            if (!m.outgoing || f.requestedBy.isEmpty()) continue
+            val targets = f.requestedBy.filter { it in roster }
+            val manifest = if (m.deleted || m.mediaPath == null || targets.isEmpty()) null
+            else ensureUploaded(context, gid, m.msgIdHex, baseUrl, nowMs, REQUEST_REUSE_MS) ?: continue // relay nedostupný → příště
+            val served = if (manifest == null) emptyList()
+            else fanout(context, group, GroupEnvelope.KIND_FILE, manifest, m.msgIdHex, m.timestamp, targets, m.replyToMsgIdHex, baseUrl, nowMs)
+            // Vyřízené (a ty, komu už není co poslat) z fronty žádostí odeber.
+            val drop = if (manifest == null) f.requestedBy else f.requestedBy.filter { it !in roster }.toSet() + served
+            if (drop.isNotEmpty()) {
+                r.update(gid, m.msgIdHex, null) { cur -> cur.file?.let { cur.copy(file = it.copy(requestedBy = it.requestedBy - drop)) } }
+                changed++
+            }
+        }
+
+        // 2) Stažení čekajících příchozích příloh.
+        for (m in msgs) {
+            val f = m.file ?: continue
+            if (m.outgoing || m.deleted || f.state != GroupFileRef.State.PENDING || m.mediaPath != null) continue
+            val b64 = f.manifestB64 ?: continue
+            val manifest = runCatching { GroupSharedFile.decode(java.util.Base64.getDecoder().decode(b64)) }.getOrNull()
+            val (result, path) = if (manifest == null) Download.EXPIRED to null else download(context, gid, manifest, baseUrl)
+            val sender = m.senderMemberIdHex
+            val res = when (result) {
+                Download.RETRY -> continue
+                Download.DONE -> r.update(gid, m.msgIdHex, sender) { cur ->
+                    // Mezitím smazaná / nahrazená novým manifestem → stažený soubor nepoužij.
+                    if (cur.deleted || cur.file?.manifestB64 != b64) null
+                    else cur.copy(mediaPath = path, file = cur.file.copy(state = GroupFileRef.State.DONE))
+                }
+                Download.EXPIRED -> r.update(gid, m.msgIdHex, sender) { cur ->
+                    if (cur.file?.manifestB64 != b64 || cur.file.state != GroupFileRef.State.PENDING) null
+                    else cur.copy(file = cur.file.copy(state = GroupFileRef.State.EXPIRED))
+                }
+            }
+            // Soubor stáhnutý, ale nezapsaný do historie (nebo zahozený) → ukliď ho.
+            val used = res == GroupChatRepository.MutationResult.UPDATED &&
+                r.getMessages(gid).any { it.msgIdHex == m.msgIdHex && it.mediaPath == path }
+            if (path != null && !used) runCatching { java.io.File(path).delete() }
+            changed++
+        }
+        return changed
+    }
+
+    /**
+     * Stáhne kousky přílohy ze sdílených schránek (BEZ potvrzení — kousky jsou pro všechny
+     * členy, vyprší až TTL) a složí je do šifrovaného souboru. Prázdná schránka nebo žádný
+     * blob se správným otiskem = kousky vypršely ([Download.EXPIRED]); síťová chyba =
+     * zkusit příště ([Download.RETRY]).
+     */
+    internal fun download(context: Context, groupId: String, m: GroupSharedFile.Manifest, baseUrl: String): Pair<Download, String?> {
+        val parts = ArrayList<java.io.File>(m.chunks.size)
+        fun cleanup() = parts.forEach { runCatching { it.delete() } }
+        try {
+            for ((i, chunk) in m.chunks.withIndex()) {
+                val fetched = try {
+                    transport.get(baseUrl, chunk.mailboxId, 0)
+                } catch (_: Exception) {
+                    cleanup(); return Download.RETRY to null
+                }
+                val plain = fetched.blobs.firstNotNullOfOrNull { GroupSharedFile.decryptChunk(m, i, it) }
+                    ?: run { cleanup(); return Download.EXPIRED to null }
+                val part = GroupMediaStore.newFile(context, groupId, "part") ?: run { cleanup(); return Download.RETRY to null }
+                parts.add(part)
+                MediaVault.writeBytes(context, part, plain)
+            }
+            val name = if (m.isImage) "photo.jpg" else m.name
+            val out = GroupMediaStore.newFile(context, groupId, name) ?: run { cleanup(); return Download.RETRY to null }
+            val streams = parts.map { MediaVault.openRead(context, it) ?: throw java.io.IOException("část chybí") }
+            val written = java.io.SequenceInputStream(java.util.Collections.enumeration(streams)).use { input ->
+                MediaVault.write(context, out, input, GroupSharedFile.MAX_BYTES)
+            }
+            cleanup()
+            if (written != m.size) {
+                runCatching { out.delete() }
+                return Download.EXPIRED to null
+            }
+            return Download.DONE to out.absolutePath
+        } catch (_: Exception) {
+            cleanup()
+            return Download.RETRY to null
+        }
+    }
+
+    /**
+     * Požádá autora o znovu nahrání přílohy, jejíž kousky vypršely. Vrací true, když se
+     * žádost odeslala (stav → REQUESTED; nový manifest ho vrátí na PENDING).
+     */
+    fun requestFile(context: Context, group: Group, msgIdHex: String, senderMemberIdHex: String, baseUrl: String, nowMs: Long): Boolean {
+        val group = fresh(context, group)
+        if (group.isEnded || baseUrl.isBlank()) return false
+        if (group.otherMembers().none { it.memberIdHex == senderMemberIdHex }) return false
+        val ok = try {
+            fanout(context, group, GroupEnvelope.KIND_FILE_REQUEST, GroupCrypto.hexToBytes(msgIdHex), GroupCrypto.randomMsgId(), nowMs, listOf(senderMemberIdHex), null, baseUrl, nowMs).isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+        if (ok) repo(context).update(group.groupId, msgIdHex, senderMemberIdHex) { cur ->
+            cur.file?.takeIf { it.state == GroupFileRef.State.EXPIRED }?.let { cur.copy(file = it.copy(state = GroupFileRef.State.REQUESTED)) }
+        }
+        return ok
     }
 
     private fun sendReceipt(context: Context, group: Group, toMemberId: String, ackedMsgIdHex: String, baseUrl: String, nowMs: Long) {

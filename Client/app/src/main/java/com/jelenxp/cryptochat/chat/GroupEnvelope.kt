@@ -92,6 +92,20 @@ object GroupEnvelope {
      */
     const val KIND_DELETE: Byte = 5
 
+    /**
+     * Sdílená příloha (fotka/soubor): `data` = manifest [GroupSharedFile] (klíč souboru +
+     * ID schránek s kousky). Obsah se nahrává JEN JEDNOU do sdílených schránek; po drátě
+     * k členovi jde jen manifest. Jde do historie jako fotka/soubor. Stejný `msgId` s
+     * novým manifestem = znovu nahraná příloha (po žádosti [KIND_FILE_REQUEST]).
+     */
+    const val KIND_FILE: Byte = 6
+
+    /**
+     * Žádost o znovu nahrání přílohy, jejíž kousky na relayi vypršely: `data` = 16 B
+     * `msgId` přílohy. Posílá se jen jejímu autorovi. Řídicí — nejde do historie.
+     */
+    const val KIND_FILE_REQUEST: Byte = 7
+
     private const val LABEL_MSG = "CryptoChat/group/msg/v1"
 
     /** Rozbalený obsah skupinové zprávy. */
@@ -111,6 +125,12 @@ object GroupEnvelope {
 
         /** Smazání zprávy [targetMsgIdHex] pro všechny (náhrobek). Autor = odesílatel. */
         data class Delete(override val timestamp: Long, val targetMsgIdHex: String) : Opened
+
+        /** Sdílená příloha: rozparsovaný [manifest] + jeho surové bajty ([raw], ukládají se do historie). */
+        class File(override val timestamp: Long, val manifest: GroupSharedFile.Manifest, val raw: ByteArray) : Opened
+
+        /** Žádost člena (odesílatele obálky) o znovu nahrání MÉ přílohy [targetMsgIdHex]. */
+        data class FileRequest(override val timestamp: Long, val targetMsgIdHex: String) : Opened
     }
 
     /**
@@ -328,6 +348,14 @@ object GroupEnvelope {
             KIND_DELETE -> {
                 if (data.size != MSG_ID_BYTES) return Result.Unreadable
                 Opened.Delete(timestamp, GroupCrypto.bytesToHex(data))
+            }
+            KIND_FILE -> {
+                val m = GroupSharedFile.decode(data) ?: return Result.Unreadable
+                Opened.File(timestamp, m, data)
+            }
+            KIND_FILE_REQUEST -> {
+                if (data.size != MSG_ID_BYTES) return Result.Unreadable
+                Opened.FileRequest(timestamp, GroupCrypto.bytesToHex(data))
             }
             else -> return Result.Unreadable // neznámý kind → karanténa
         }

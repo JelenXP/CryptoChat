@@ -624,6 +624,8 @@ class TorForegroundService : Service() {
                     // Outbox skupiny: po úspěšném pollu (relay dosažitelný) zkus doručit
                     // uvázlé odchozí zprávy. JEN po úspěchu - přes výpadek by resend pálil msgNo.
                     GroupSync.flushOutbox(ctx, group)
+                    // Sdílené přílohy: obsluž žádosti o znovu nahrání a stáhni čekající.
+                    GroupSync.processTransfers(ctx, group)
                     val elapsed = System.currentTimeMillis() - pollStart
                     if (elapsed < MIN_POLL_INTERVAL_MS) delay(MIN_POLL_INTERVAL_MS - elapsed)
                 }

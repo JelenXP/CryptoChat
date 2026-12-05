@@ -9,6 +9,37 @@ import com.jelenxp.cryptochat.chat.GroupChatMessage
  */
 object GroupChatScreenLogic {
 
+    /** Co ukázat u přílohy (fotky/souboru) ve skupině. */
+    enum class Attachment {
+        /** Soubor je u mě — zobrazit / otevřít. */
+        READY,
+        /** Manifest dorazil, kousky se stahují (služba). */
+        DOWNLOADING,
+        /** Kousky na relayi vypršely — nabídnout „Požádat o znovu odeslání". */
+        EXPIRED,
+        /** Žádost odeslaná, čeká se na nový manifest. */
+        REQUESTED,
+        /** Soubor chybí a nic se s tím nedá dělat (neuložená odchozí / stará záloha). */
+        MISSING,
+    }
+
+    /**
+     * Stav přílohy zprávy. Rozhoduje JEN tohle — composable podle něj kreslí.
+     * Odchozí bez souboru je MISSING (žádat sám sebe nedává smysl).
+     */
+    fun attachmentState(m: com.jelenxp.cryptochat.chat.GroupChatMessage): Attachment {
+        val f = m.file
+        return when {
+            m.mediaPath != null -> Attachment.READY
+            m.outgoing || f == null -> Attachment.MISSING
+            f.state == com.jelenxp.cryptochat.chat.GroupFileRef.State.EXPIRED -> Attachment.EXPIRED
+            f.state == com.jelenxp.cryptochat.chat.GroupFileRef.State.REQUESTED -> Attachment.REQUESTED
+            f.state == com.jelenxp.cryptochat.chat.GroupFileRef.State.PENDING -> Attachment.DOWNLOADING
+            else -> Attachment.MISSING
+        }
+    }
+
+
     /**
      * Index zpráv podle [GroupChatMessage.msgIdHex] pro rychlé dohledání citace.
      * Při kolizi `msgId` (různí odesílatelé, anti-cenzura) vyhrává POSLEDNÍ — stejně

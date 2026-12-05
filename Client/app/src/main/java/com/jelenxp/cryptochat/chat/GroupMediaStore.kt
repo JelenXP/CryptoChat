@@ -33,6 +33,45 @@ object GroupMediaStore {
         }
     }
 
+    private fun dirFor(context: Context, groupId: String): File {
+        val safe = groupId.filter { it.isLetterOrDigit() || it == '-' }.take(64).ifEmpty { "unknown" }
+        return File(File(context.applicationContext.filesDir, DIR), safe).apply { mkdirs() }
+    }
+
+    /**
+     * Jméno souboru od protějšku, bezpečné pro zobrazení i disk: bez řídicích znaků a
+     * oddělovačů cest, nejvýš 120 znaků, nikdy prázdné.
+     */
+    fun safeDisplayName(name: String): String =
+        name.filter { !it.isISOControl() && it != '/' && it != '\\' }.trim().take(120).ifBlank { "file" }
+
+    /**
+     * Nový (zatím neexistující) soubor ve složce skupiny: `<náhodné>_<jméno>` —
+     * [ChatMediaStore.displayNameOf] pak při otevření vrátí původní jméno. Null při chybě.
+     */
+    fun newFile(context: Context, groupId: String, displayName: String): File? = try {
+        val rnd = ByteArray(6).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        val safe = safeDisplayName(displayName).map { if (it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') it else '_' }
+            .joinToString("").take(60)
+        File(dirFor(context, groupId), "${rnd}_$safe")
+    } catch (_: Throwable) {
+        null
+    }
+
+    /** Zkopíruje vybraný soubor (šifrovaně, nejvýš [GroupSharedFile.MAX_BYTES]) do složky skupiny. */
+    fun copyIn(context: Context, groupId: String, uri: android.net.Uri, displayName: String): String? {
+        val out = newFile(context, groupId, displayName) ?: return null
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                MediaVault.write(context, out, input, GroupSharedFile.MAX_BYTES)
+            } ?: return null
+            out.absolutePath
+        } catch (_: Throwable) {
+            runCatching { out.delete() }
+            null
+        }
+    }
+
     /** Smaže všechna média skupiny (při jejím opuštění/smazání). */
     fun clear(context: Context, groupId: String) {
         try {

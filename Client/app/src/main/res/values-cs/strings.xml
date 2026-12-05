@@ -629,6 +629,11 @@
     <string name="mute_level_except_mentions">Vše kromě zmínek a odpovědí na mě</string>
     <string name="mute_level_all">Vše</string>
     <string name="mute_duration_label">Na jak dlouho</string>
+    <string name="group_file_downloading">Stahuji…</string>
+    <string name="group_file_expired">Na serveru vypršelo</string>
+    <string name="group_file_request">Požádat o znovu odeslání</string>
+    <string name="group_file_requested">Požádáno o znovu odeslání…</string>
+    <string name="group_file_request_failed">Žádost se nepodařilo odeslat. Zkuste to později.</string>
     <string name="group_invite_accept">Přijmout</string>
     <string name="group_invite_joining">Připojuji do skupiny…</string>
     <string name="group_your_name_prompt">Zvolte své jméno ve skupině</string>

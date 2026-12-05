@@ -189,7 +189,10 @@ object MainScreenLogic {
                 com.jelenxp.cryptochat.chat.GroupSystemEvents.endedReasonOf(last, myMemberId)
                     ?.let { GroupSubtitle.Ended(it) } ?: GroupSubtitle.Left(last.text)
             last.deleted -> GroupSubtitle.Deleted(who)
-            else -> GroupSubtitle.Last(who, last.kind == GroupChatMessage.Kind.IMAGE, last.text)
+            else -> GroupSubtitle.Last(
+                who, last.kind == GroupChatMessage.Kind.IMAGE,
+                if (last.kind == GroupChatMessage.Kind.FILE) "📎 " + last.text else last.text,
+            )
         }
     }
 }

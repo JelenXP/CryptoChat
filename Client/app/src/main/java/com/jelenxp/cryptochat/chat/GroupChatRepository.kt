@@ -138,7 +138,7 @@ class GroupChatRepository(
             if (cur.deleted) return MutationResult.UPDATED // idempotent
             // pendingRecipients se VYNULUJE: obsah je pryč, není co doručovat — jinak by
             // flushOutbox/resend přeposlal náhrobek jako prázdnou zprávu (audit groups-5).
-            val list = current.toMutableList().also { it[idx] = cur.copy(text = "", mediaPath = null, reactions = emptyMap(), editedAt = null, deleted = true, pendingRecipients = emptySet()) }
+            val list = current.toMutableList().also { it[idx] = cur.copy(text = "", mediaPath = null, reactions = emptyMap(), editedAt = null, deleted = true, pendingRecipients = emptySet(), file = null) }
             return if (saveLocked(groupId, list)) {
                 cur.mediaPath?.let { runCatching { java.io.File(it).delete() } } // ukliď fotku až po úspěšném zápisu
                 MutationResult.UPDATED
@@ -158,11 +158,30 @@ class GroupChatRepository(
             if (cur.deleted) return MutationResult.UPDATED
             // pendingRecipients se VYNULUJE: obsah je pryč, není co doručovat — jinak by
             // flushOutbox/resend přeposlal náhrobek jako prázdnou zprávu (audit groups-5).
-            val list = current.toMutableList().also { it[idx] = cur.copy(text = "", mediaPath = null, reactions = emptyMap(), editedAt = null, deleted = true, pendingRecipients = emptySet()) }
+            val list = current.toMutableList().also { it[idx] = cur.copy(text = "", mediaPath = null, reactions = emptyMap(), editedAt = null, deleted = true, pendingRecipients = emptySet(), file = null) }
             return if (saveLocked(groupId, list)) {
                 cur.mediaPath?.let { runCatching { java.io.File(it).delete() } }
                 MutationResult.UPDATED
             } else MutationResult.FAILED
+        }
+
+    /**
+     * Obecná úprava jedné zprávy podle `(odesílatel, msgId)` — [senderMemberIdHex] null =
+     * MOJE odchozí (systémové se nikdy netrefí). [change] vrátí novou podobu, nebo null
+     * = beze změny (UPDATED bez zápisu). Používá stav sdílených příloh.
+     */
+    fun update(groupId: String, msgIdHex: String, senderMemberIdHex: String?, change: (GroupChatMessage) -> GroupChatMessage?): MutationResult =
+        synchronized(lock) {
+            val current = loadForWriteLocked(groupId) ?: return MutationResult.FAILED
+            val idx = current.indexOfFirst {
+                it.msgIdHex == msgIdHex && !it.isSystem &&
+                    (if (senderMemberIdHex == null) it.outgoing else it.senderMemberIdHex == senderMemberIdHex)
+            }
+            if (idx < 0) return MutationResult.NOT_FOUND
+            val next = change(current[idx]) ?: return MutationResult.UPDATED
+            if (next == current[idx]) return MutationResult.UPDATED
+            val list = current.toMutableList().also { it[idx] = next }
+            return if (saveLocked(groupId, list)) MutationResult.UPDATED else MutationResult.FAILED
         }
 
     /** Smaže celou historii skupiny (po opuštění/smazání skupiny). Best-effort. */
@@ -238,6 +257,16 @@ class GroupChatRepository(
         m.editedAt?.let { put("ed", it) }            // jen u upravených
         if (m.deleted) put("del", true)              // jen u náhrobků
         if (m.recipients.isNotEmpty()) put("rcpt", JSONArray(m.recipients.toList())) // jen odchozí
+        m.file?.let { f ->
+            put("file", JSONObject().apply {
+                put("m", f.manifestB64)
+                put("mime", f.mime)
+                put("sz", f.size)
+                put("at", f.at)
+                put("st", f.state.name)
+                if (f.requestedBy.isNotEmpty()) put("req", JSONArray(f.requestedBy.toList()))
+            })
+        }
     }
 
     private fun fromJson(o: JSONObject): GroupChatMessage? {
@@ -264,6 +293,16 @@ class GroupChatRepository(
             editedAt = if (o.has("ed")) o.optLong("ed") else null,
             deleted = o.optBoolean("del", false),
             recipients = o.optJSONArray("rcpt")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.optString(it) } } ?: emptySet(),
+            file = o.optJSONObject("file")?.let { f ->
+                GroupFileRef(
+                    manifestB64 = if (f.isNull("m")) null else f.optString("m"),
+                    mime = f.optString("mime"),
+                    size = f.optLong("sz"),
+                    at = f.optLong("at"),
+                    state = runCatching { GroupFileRef.State.valueOf(f.optString("st")) }.getOrDefault(GroupFileRef.State.PENDING),
+                    requestedBy = f.optJSONArray("req")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.optString(it) } } ?: emptySet(),
+                )
+            },
         )
     }
 

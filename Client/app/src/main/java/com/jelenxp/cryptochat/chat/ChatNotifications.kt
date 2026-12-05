@@ -216,7 +216,11 @@ object ChatNotifications {
         unseen.forEach { m ->
             val senderName = m.senderMemberIdHex?.let { memberNames[it] } ?: memberFallback
             val person = Person.Builder().setName(senderName).build()
-            val line = if (m.kind == GroupChatMessage.Kind.IMAGE) photo else m.text
+            val line = when (m.kind) {
+                GroupChatMessage.Kind.IMAGE -> photo
+                GroupChatMessage.Kind.FILE -> "📎 " + m.text
+                else -> m.text
+            }
             style.addMessage(line, m.timestamp, person)
         }
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)

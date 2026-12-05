@@ -629,6 +629,11 @@
     <string name="mute_level_except_mentions">Everything except mentions and replies to me</string>
     <string name="mute_level_all">Everything</string>
     <string name="mute_duration_label">For how long</string>
+    <string name="group_file_downloading">Downloading…</string>
+    <string name="group_file_expired">Expired on the server</string>
+    <string name="group_file_request">Ask to resend</string>
+    <string name="group_file_requested">Asked to resend…</string>
+    <string name="group_file_request_failed">Couldn\'t send the request. Try again later.</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>

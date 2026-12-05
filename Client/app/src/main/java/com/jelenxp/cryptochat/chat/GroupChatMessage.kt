@@ -38,6 +38,11 @@ data class GroupChatMessage(
      * evidencí) — info o doručení se pak dopočítá z aktuálního rosteru.
      */
     val recipients: Set<String> = emptySet(),
+    /**
+     * Sdílená příloha ([GroupSharedFile]) u fotky/souboru: manifest a stav stažení.
+     * Null = text, nebo stará fotka poslaná vcelku (před sdílenými přílohami).
+     */
+    val file: GroupFileRef? = null,
 ) {
     /** Odchozí = poslal jsem já. Systémové zprávy odchozí NEJSOU (nemají stav). */
     val outgoing: Boolean get() = senderMemberIdHex == null && !isSystem
@@ -52,5 +57,23 @@ data class GroupChatMessage(
      * připojil / byl odebrán) — vzniká LOKÁLNĚ z diffu rosteru (nejde po drátě), text
      * nese už rozřešené jméno (lokální kontakt má přednost), kreslí se jako oddělovač.
      */
-    enum class Kind { TEXT, IMAGE, SYSTEM_JOIN, SYSTEM_LEAVE }
+    enum class Kind { TEXT, IMAGE, SYSTEM_JOIN, SYSTEM_LEAVE, FILE }
+}
+
+/**
+ * Stav sdílené přílohy u zprávy. U PŘÍCHOZÍ: [state] říká, jestli je stažená
+ * (`mediaPath` pak ukazuje na soubor), čeká, nebo kousky na relayi vypršely. U
+ * ODCHOZÍ: [manifestB64] je poslední nahrání (null = ještě nenahráno), [at] jeho čas
+ * (kvůli znovupoužití, dokud kousky na relayi žijí) a [requestedBy] členové, kteří
+ * požádali o znovu nahrání.
+ */
+data class GroupFileRef(
+    val manifestB64: String? = null,
+    val mime: String = "",
+    val size: Long = 0,
+    val at: Long = 0,
+    val state: State = State.PENDING,
+    val requestedBy: Set<String> = emptySet(),
+) {
+    enum class State { PENDING, DONE, EXPIRED, REQUESTED }
 }
