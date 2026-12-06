@@ -48,7 +48,7 @@ data class GroupChatMessage(
     val outgoing: Boolean get() = senderMemberIdHex == null && !isSystem
 
     /** Systémová (událost členství) — nekreslí se jako bublina, ale jako oddělovač. */
-    val isSystem: Boolean get() = kind == Kind.SYSTEM_JOIN || kind == Kind.SYSTEM_LEAVE
+    val isSystem: Boolean get() = kind == Kind.SYSTEM_JOIN || kind == Kind.SYSTEM_LEAVE || kind == Kind.SYSTEM_ADMIN
 
     enum class Status { SENDING, SENT, DELIVERED, FAILED }
 
@@ -57,7 +57,7 @@ data class GroupChatMessage(
      * připojil / byl odebrán) — vzniká LOKÁLNĚ z diffu rosteru (nejde po drátě), text
      * nese už rozřešené jméno (lokální kontakt má přednost), kreslí se jako oddělovač.
      */
-    enum class Kind { TEXT, IMAGE, SYSTEM_JOIN, SYSTEM_LEAVE, FILE }
+    enum class Kind { TEXT, IMAGE, SYSTEM_JOIN, SYSTEM_LEAVE, FILE, SYSTEM_ADMIN }
 }
 
 /**

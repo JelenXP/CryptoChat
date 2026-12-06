@@ -160,6 +160,7 @@ object MainScreenLogic {
         /** „X se připojil(a)" / „Připojili jste se" ([you]). */
         data class Joined(val you: Boolean, val name: String) : GroupSubtitle
         data class Left(val name: String) : GroupSubtitle
+        data class AdminChanged(val you: Boolean, val name: String) : GroupSubtitle
         /** Moje členství skončilo ([com.jelenxp.cryptochat.chat.GroupEnd]: odebrán / zrušena). */
         data class Ended(val reason: Int) : GroupSubtitle
         /** Smazaná zpráva - [who] = jméno odesílatele, null = já. */
@@ -185,6 +186,8 @@ object MainScreenLogic {
         return when {
             last.kind == GroupChatMessage.Kind.SYSTEM_JOIN ->
                 GroupSubtitle.Joined(last.senderMemberIdHex == myMemberId, last.text)
+            last.kind == GroupChatMessage.Kind.SYSTEM_ADMIN ->
+                GroupSubtitle.AdminChanged(last.senderMemberIdHex == myMemberId, last.text)
             last.kind == GroupChatMessage.Kind.SYSTEM_LEAVE ->
                 com.jelenxp.cryptochat.chat.GroupSystemEvents.endedReasonOf(last, myMemberId)
                     ?.let { GroupSubtitle.Ended(it) } ?: GroupSubtitle.Left(last.text)

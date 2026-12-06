@@ -38,15 +38,19 @@ object GroupControl {
         val roster = decodeValid(rosterBytesBase64) ?: return ApplyResult.INVALID
         if (!payload.isSelfConsistent()) return ApplyResult.INVALID
         if (roster.groupIdHex != payload.groupIdHex || roster.groupEpoch != payload.epoch) return ApplyResult.INVALID
-        // Autorita admina + vazba GS na ni.
-        if (!GroupRoster.verify(roster, rosterSigBase64, payload.adminPublicKeyBase64)) return ApplyResult.INVALID
-        if (!GroupRoster.matchesGsCommit(roster, payload.gsBase64)) return ApplyResult.INVALID
-        if (GroupRoster.adminPublicKey(roster) != payload.adminPublicKeyBase64) return ApplyResult.INVALID
 
         val existing = store.getGroup(payload.groupIdHex)
-        // Pinnutý admin klíč se nesmí změnit (jinak podvržení admina).
-        if (existing != null && existing.adminPublicKeyBase64 != payload.adminPublicKeyBase64) return ApplyResult.INVALID
+        // Stará/stejná epocha (i opakované předání, jehož podpisový klíč už není pin) → STALE.
         if (existing != null && payload.epoch <= existing.groupEpoch) return ApplyResult.STALE
+        // Autorita admina: roster MUSÍ podepsat PINNUTÝ admin (nováček pinne klíč z balíku,
+        // který mu přišel SAS-ověřeným 1:1 kanálem). Pin se smí změnit JEN rosterem
+        // podepsaným dosavadním pinem — tak správu předává starý admin novému (řetěz
+        // důvěry). Kdo pin nemá, nikoho za admina neprohlásí.
+        val trusted = existing?.adminPublicKeyBase64 ?: payload.adminPublicKeyBase64
+        if (!GroupRoster.verify(roster, rosterSigBase64, trusted)) return ApplyResult.INVALID
+        if (!GroupRoster.matchesGsCommit(roster, payload.gsBase64)) return ApplyResult.INVALID
+        // Nový pin = admin z (ověřeného) rosteru; balík ho musí nést shodně.
+        if (GroupRoster.adminPublicKey(roster) != payload.adminPublicKeyBase64) return ApplyResult.INVALID
 
         // Kdo jsem v novém rosteru? Přednostně STÁVAJÍCÍ identita; pokud tam už není,
         // ale dorazil bootstrap/re-join balík s přiděleným memberId, který v rosteru

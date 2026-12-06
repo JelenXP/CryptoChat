@@ -172,3 +172,22 @@ fun groupLeaveConfirmText(group: com.jelenxp.cryptochat.chat.Group): Int = when 
     group.amIAdmin -> com.jelenxp.cryptochat.R.string.group_leave_confirm_admin
     else -> com.jelenxp.cryptochat.R.string.group_leave_confirm
 }
+
+/**
+ * Jaký odchod ze skupiny nabídnout. Admin, který ve skupině NENÍ sám, si musí vybrat
+ * nástupce (nebo skupinu výslovně zrušit) — bez admina by se členství už nikdy nedalo
+ * změnit. Admin bez dalších členů jen zruší (není komu předat).
+ */
+enum class GroupLeaveMode { DELETE_ENDED, MEMBER, ADMIN_ALONE, ADMIN_HANDOVER }
+
+fun groupLeaveMode(group: com.jelenxp.cryptochat.chat.Group): GroupLeaveMode = when {
+    group.isEnded -> GroupLeaveMode.DELETE_ENDED
+    !group.amIAdmin -> GroupLeaveMode.MEMBER
+    group.otherMembers().isEmpty() -> GroupLeaveMode.ADMIN_ALONE
+    else -> GroupLeaveMode.ADMIN_HANDOVER
+}
+
+/** Kandidáti na nástupce = ostatní členové (bez mě), seřazení podle jména. */
+fun groupSuccessorCandidates(group: com.jelenxp.cryptochat.chat.Group, names: Map<String, String>): List<Pair<String, String>> =
+    group.otherMembers().map { it.memberIdHex to (names[it.memberIdHex] ?: it.displayName) }
+        .sortedBy { it.second.lowercase() }

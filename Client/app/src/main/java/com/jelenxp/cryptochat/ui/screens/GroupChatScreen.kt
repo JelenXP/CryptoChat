@@ -799,18 +799,14 @@ fun GroupChatScreen(groupId: String, navController: NavController, groupsViewMod
     }
 
     if (showLeaveDialog) {
-        AlertDialog(
-            onDismissRequest = { showLeaveDialog = false },
-            title = { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) },
-            text = { Text(stringResource(groupLeaveConfirmText(group))) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLeaveDialog = false
-                    groupsViewModel.deleteGroup(groupId)
-                    navController.popBackStack()
-                }) { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) }
+        GroupLeaveDialog(
+            group = group,
+            onConfirm = { successor ->
+                showLeaveDialog = false
+                groupsViewModel.deleteGroup(groupId, successor)
+                navController.popBackStack()
             },
-            dismissButton = { TextButton(onClick = { showLeaveDialog = false }) { Text(stringResource(android.R.string.cancel)) } }
+            onDismiss = { showLeaveDialog = false }
         )
     }
 
@@ -1169,6 +1165,10 @@ private fun GroupSystemRow(message: GroupChatMessage, myMemberId: String) {
     val text = when {
         endedReason == com.jelenxp.cryptochat.chat.GroupEnd.DISBANDED -> stringResource(R.string.group_system_disbanded)
         endedReason != null -> stringResource(R.string.group_system_you_removed)
+        message.kind == GroupChatMessage.Kind.SYSTEM_ADMIN && message.senderMemberIdHex == myMemberId ->
+            stringResource(R.string.group_system_you_admin)
+        message.kind == GroupChatMessage.Kind.SYSTEM_ADMIN ->
+            stringResource(R.string.group_system_admin, message.text)
         message.kind == GroupChatMessage.Kind.SYSTEM_JOIN && message.senderMemberIdHex == myMemberId ->
             stringResource(R.string.group_system_you_joined)
         message.kind == GroupChatMessage.Kind.SYSTEM_JOIN ->

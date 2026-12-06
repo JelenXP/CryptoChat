@@ -229,18 +229,14 @@ fun GroupDetailScreen(groupId: String, navController: NavController, groupsVm: G
     }
 
     if (showLeaveDialog) {
-        AlertDialog(
-            onDismissRequest = { showLeaveDialog = false },
-            title = { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) },
-            text = { Text(stringResource(groupLeaveConfirmText(group))) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showLeaveDialog = false
-                    groupsVm.deleteGroup(groupId)
-                    navController.popBackStack("main", inclusive = false)
-                }) { Text(stringResource(if (group.isEnded) R.string.group_delete else R.string.group_leave)) }
+        GroupLeaveDialog(
+            group = group,
+            onConfirm = { successor ->
+                showLeaveDialog = false
+                groupsVm.deleteGroup(groupId, successor)
+                navController.popBackStack("main", inclusive = false)
             },
-            dismissButton = { TextButton(onClick = { showLeaveDialog = false }) { Text(stringResource(android.R.string.cancel)) } }
+            onDismiss = { showLeaveDialog = false }
         )
     }
 }

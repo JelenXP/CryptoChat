@@ -49,6 +49,11 @@ object GroupSystemEvents {
                 append(repo, gid, "sys:leave:${m.memberIdHex}:$epoch", m.memberIdHex, oldNames[m.memberIdHex] ?: m.displayName, GroupChatMessage.Kind.SYSTEM_LEAVE, now)
             }
         }
+        // Předání správy → „X je nyní správcem" (resp. „Jste nyní správcem").
+        if (oldGroup.adminMemberId != newGroup.adminMemberId) {
+            val a = newGroup.adminMemberId
+            append(repo, gid, "sys:admin:$a:$epoch", a, if (a == myId) "" else (newNames[a] ?: a.take(6)), GroupChatMessage.Kind.SYSTEM_ADMIN, now)
+        }
     }
 
     /** Prefix msgId systémového řádku „moje členství skončilo" (důvod a epocha následují). */

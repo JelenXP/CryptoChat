@@ -634,6 +634,12 @@
     <string name="group_file_request">Požádat o znovu odeslání</string>
     <string name="group_file_requested">Požádáno o znovu odeslání…</string>
     <string name="group_file_request_failed">Žádost se nepodařilo odeslat. Zkuste to později.</string>
+    <string name="group_leave_handover_text">Vyberte nového správce. Bude moct přidávat a odebírat členy. Místní kopie i historie se smažou.</string>
+    <string name="group_leave_disband_option">Nikdo – zrušit skupinu pro všechny</string>
+    <string name="group_leave_handover_btn">Předat a odejít</string>
+    <string name="group_disband_btn">Zrušit skupinu</string>
+    <string name="group_system_admin">%1$s je nyní správcem skupiny</string>
+    <string name="group_system_you_admin">Nyní jste správcem skupiny</string>
     <string name="group_invite_accept">Přijmout</string>
     <string name="group_invite_joining">Připojuji do skupiny…</string>
     <string name="group_your_name_prompt">Zvolte své jméno ve skupině</string>

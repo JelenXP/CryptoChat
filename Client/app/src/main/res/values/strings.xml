@@ -634,6 +634,12 @@
     <string name="group_file_request">Ask to resend</string>
     <string name="group_file_requested">Asked to resend…</string>
     <string name="group_file_request_failed">Couldn\'t send the request. Try again later.</string>
+    <string name="group_leave_handover_text">Choose the new admin. They will be able to add and remove members. Your local copy and history will be deleted.</string>
+    <string name="group_leave_disband_option">Nobody – close the group for everyone</string>
+    <string name="group_leave_handover_btn">Hand over and leave</string>
+    <string name="group_disband_btn">Close group</string>
+    <string name="group_system_admin">%1$s is now the group admin</string>
+    <string name="group_system_you_admin">You are now the group admin</string>
     <string name="group_invite_accept">Accept</string>
     <string name="group_invite_joining">Joining group…</string>
     <string name="group_your_name_prompt">Choose your name in the group</string>

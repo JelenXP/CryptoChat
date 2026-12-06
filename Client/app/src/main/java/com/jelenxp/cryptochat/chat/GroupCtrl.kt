@@ -42,6 +42,8 @@ object GroupCtrlReceiver {
                 WireExt.GROUP_CTRL_BUNDLE -> handleBundle(context, fromContactId, bytes, storageCrypto)
                 WireExt.GROUP_CTRL_REMOVED -> handleRemoved(context, bytes, storageCrypto)
                 WireExt.GROUP_CTRL_LEAVE -> handleLeave(context, fromContactId, bytes, storageCrypto)
+                WireExt.GROUP_CTRL_LINK_PROBE -> handleLinkProbe(context, fromContactId, bytes, storageCrypto)
+                WireExt.GROUP_CTRL_LINK_ACK -> handleLinkAck(context, fromContactId, bytes, storageCrypto)
                 else -> true // neznámý subtype → zahodit
             }
         } catch (_: Exception) {
@@ -97,6 +99,33 @@ object GroupCtrlReceiver {
         return GroupActions.removeMember(context, group, memberId, contacts, storageCrypto, notifyRemoved = false)
     }
 
+    /**
+     * Člen: kontakt [fromContactId] se ptá „jsi v mé skupině?" (nový admin po předání).
+     * Značku umí spočítat jen ten, kdo zná groupId; neznámá → tichý ACK, nic se
+     * neprozradí. Shoda → odpověz podepsaným [GroupLinkAck]. Adminovu vazbu (kam
+     * posílat odchod) zapiš jen když dotaz podepsal můj PINNUTÝ admin.
+     */
+    private fun handleLinkProbe(context: Context, fromContactId: String, bytes: ByteArray, storageCrypto: StorageCrypto): Boolean {
+        val probe = GroupLinkProbe.decode(bytes) ?: return true
+        val groups = GroupStore(context, storageCrypto).getGroups()
+        val group = groups.firstOrNull { !it.isEnded && !it.amIAdmin && GroupLink.matches(it.groupId, probe) } ?: return true
+        if (GroupLink.verifyProbe(group, probe)) {
+            GroupAdminState.noteMemberContactIfAbsent(context, group.groupId, group.adminMemberId, fromContactId, storageCrypto)
+        }
+        val contact = ContactRepository(context, storageCrypto).getContacts().firstOrNull { it.id == fromContactId } ?: return true
+        val ack = GroupLink.ack(group)
+        runCatching { RelaySync.sendGroupCtrl(context, contact, WireExt.GROUP_CTRL_LINK_ACK, GroupLinkAck.encode(ack)) }
+        return true
+    }
+
+    /** Admin: člen potvrdil, že je můj kontakt [fromContactId] → zapiš vazbu člen↔kontakt. */
+    private fun handleLinkAck(context: Context, fromContactId: String, bytes: ByteArray, storageCrypto: StorageCrypto): Boolean {
+        val ack = GroupLinkAck.decode(bytes) ?: return true
+        val group = GroupStore(context, storageCrypto).getGroup(ack.groupIdHex) ?: return true
+        if (!group.amIAdmin || group.isEnded || !GroupLink.verifyAck(group, ack)) return true
+        return GroupAdminState.noteMemberContactIfAbsent(context, group.groupId, ack.memberIdHex, fromContactId, storageCrypto)
+    }
+
     /** Adoptuje bundle mými skupinovými klíči (stávající člen z [GroupStore], nováček z [GroupJoinStore]). */
     private fun handleBundle(context: Context, fromContactId: String, bytes: ByteArray, storageCrypto: StorageCrypto): Boolean {
         val bundle = GroupBundle.decode(bytes) ?: return true
@@ -121,11 +150,18 @@ object GroupCtrlReceiver {
                 if (updated != null) {
                     // Člen: naváž admina na kontakt, ze kterého balík přišel → jeho jméno se
                     // pak přeloží na lokální kontakt (jako 1:1), ne na skupinovou přezdívku.
-                    if (!updated.amIAdmin) {
+                    // Při PŘEDÁNÍ správy balík posílá STARÝ admin → odesílatel není nový
+                    // admin, vazbu nezapisuj (nový admin se ozve sám, viz LINK_PROBE).
+                    val adminChanged = existing != null && existing.adminMemberId != updated.adminMemberId
+                    if (!updated.amIAdmin && !adminChanged) {
                         GroupAdminState.noteMemberContactIfAbsent(context, updated.groupId, updated.adminMemberId, fromContactId, storageCrypto)
                     }
                     // Systémové zprávy „X se připojil / byl odebrán" z diffu rosteru.
                     GroupSystemEvents.recordRosterChange(context, existing, updated, storageCrypto)
+                    // Právě jsem se STAL adminem → dohledej, který můj kontakt je který člen.
+                    if (updated.amIAdmin && existing?.amIAdmin == false) {
+                        runCatching { GroupActions.probeLinks(context, updated, ContactRepository(context, storageCrypto).getContacts(), storageCrypto) }
+                    }
                 }
                 true
             }

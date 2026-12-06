@@ -406,16 +406,10 @@ fun MainScreen(navController: NavController, viewModel: ContactsViewModel, group
         )
     }
     groupLeaveTarget?.let { g ->
-        AlertDialog(
-            onDismissRequest = { groupLeaveTarget = null },
-            title = { Text(stringResource(if (g.isEnded) R.string.group_delete else R.string.group_leave)) },
-            text = { Text(stringResource(groupLeaveConfirmText(g))) },
-            confirmButton = {
-                TextButton(onClick = { groupLeaveTarget = null; groupsViewModel.deleteGroup(g.groupId) }) {
-                    Text(stringResource(if (g.isEnded) R.string.group_delete else R.string.group_leave), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { groupLeaveTarget = null }) { Text(stringResource(R.string.btn_cancel)) } }
+        GroupLeaveDialog(
+            group = g,
+            onConfirm = { successor -> groupLeaveTarget = null; groupsViewModel.deleteGroup(g.groupId, successor) },
+            onDismiss = { groupLeaveTarget = null }
         )
     }
 
@@ -508,6 +502,8 @@ private fun GroupCard(
                     is MainScreenLogic.GroupSubtitle.Joined ->
                         if (s.you) stringResource(R.string.group_system_you_joined) else stringResource(R.string.group_system_joined, s.name)
                     is MainScreenLogic.GroupSubtitle.Left -> stringResource(R.string.group_system_left, s.name)
+                    is MainScreenLogic.GroupSubtitle.AdminChanged ->
+                        if (s.you) stringResource(R.string.group_system_you_admin) else stringResource(R.string.group_system_admin, s.name)
                     is MainScreenLogic.GroupSubtitle.Ended -> stringResource(
                         if (s.reason == com.jelenxp.cryptochat.chat.GroupEnd.DISBANDED) R.string.group_system_disbanded
                         else R.string.group_system_you_removed

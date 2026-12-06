@@ -112,7 +112,8 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
      * mapa, replay otisky, karanténa) — stejná důkladnost jako u [ContactsViewModel.deleteContact].
      * Nástupnictví admina není, takže „opustit" = smazat lokálně.
      */
-    fun deleteGroup(groupId: String) {
+    /** Opustí/smaže skupinu. [successorId] = komu admin předá správu (null = odchod / zrušení). */
+    fun deleteGroup(groupId: String, successorId: String? = null) {
         val leaving = _groups.value.find { it.groupId == groupId }
         _groups.value = _groups.value.filterNot { it.groupId == groupId }
         val ctx = getApplication<Application>()
@@ -120,7 +121,7 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
             // Nejdřív dej vědět ostatním (adminovi / členům), dokud máme klíče a vazby.
             leaving?.let { g ->
                 runCatching {
-                    GroupActions.leave(ctx, g, com.jelenxp.cryptochat.data.ContactRepository(ctx).getContacts())
+                    GroupActions.leave(ctx, g, com.jelenxp.cryptochat.data.ContactRepository(ctx).getContacts(), successorId = successorId)
                 }
             }
             runCatching { store.delete(groupId) }

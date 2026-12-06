@@ -132,6 +132,36 @@ object GroupAdmin {
     }
 
     /**
+     * PŘEDÁNÍ správy a odchod admina: nový roster (epocha +1) BEZ mě, `adminMemberId`
+     * = [successorId], s NOVÝM GS (odcházející ho znát nesmí — jako u odebrání).
+     * Podepisuji ho JÁ (starý admin) — členové ho ověří proti pinnutému klíči starého
+     * admina a teprve z tohoto podepsaného rosteru převezmou nový pin (řetěz důvěry,
+     * viz [GroupControl.applyBundle]). Balíky (s klíčem NOVÉHO admina) dostanou všichni
+     * zbývající přes MOJE 1:1 kanály — jen starý admin má jistě kanál ke všem.
+     */
+    fun handover(group: Group, successorId: String): Result {
+        require(group.amIAdmin) { "Správu smí předat jen admin." }
+        require(successorId != group.myMemberId) { "Správu nelze předat sám sobě." }
+        val roster = group.roster() ?: error("Poškozený roster.")
+        val successor = roster.members.firstOrNull { it.memberIdHex == successorId } ?: error("Nástupce ve skupině není.")
+        val remaining = roster.members.filter { it.memberIdHex != group.myMemberId }
+        val newEpoch = group.groupEpoch + 1
+        val newGs = randomGs()
+        val newRoster = roster.copy(
+            groupEpoch = newEpoch, adminMemberIdHex = successorId,
+            gsCommit = GroupCrypto.gsCommit(newGs, group.groupId, newEpoch), members = remaining,
+        )
+        val rb = Base64Util.encode(GroupRoster.encode(newRoster))
+        val rsig = GroupRoster.sign(newRoster, group.mySignPrivateKeyBase64)
+        val newGroup = group.copy(
+            groupEpoch = newEpoch, gsBase64 = newGs, rosterBytesBase64 = rb, rosterSigBase64 = rsig,
+            adminMemberId = successorId, adminPublicKeyBase64 = successor.ed25519PublicKeyBase64, amIAdmin = false,
+        )
+        val bundles = remaining.map { Bundle(it.memberIdHex, payload(group.groupId, newEpoch, newGs, successor.ed25519PublicKeyBase64, null)) }
+        return Result(newGroup, rb, rsig, bundles)
+    }
+
+    /**
      * Podepsaný roster pro ZRUŠENÍ skupiny: nová epocha, jen admin, závazek na čerstvý
      * (nikomu neposlaný) GS. Členové ho dostanou v [GroupRemoved] jako důkaz, že je
      * skupina od admina zrušená. Vrací (rosterBytesBase64, rosterSigBase64).

@@ -124,6 +124,8 @@ object WireExt {
     const val GROUP_CTRL_BUNDLE = 2   // admin→člen: GroupBundle (GS + podepsaný roster)
     const val GROUP_CTRL_REMOVED = 3  // admin→bývalý člen: GroupRemoved (důvod + podepsaný roster BEZ něj, bez GS)
     const val GROUP_CTRL_LEAVE = 4    // člen→admin: GroupLeave („odcházím" - admin ho odebere a rotuje GS)
+    const val GROUP_CTRL_LINK_PROBE = 5 // nový admin→kontakt: GroupLinkProbe („jsi v mé skupině?" po předání správy)
+    const val GROUP_CTRL_LINK_ACK = 6   // člen→nový admin: GroupLinkAck (podepsané „jsem člen X")
 
     /** Fáze re-key handshake (subtype v [TYPE_REKEY]). Čísla se nerecyklují. */
     const val REKEY_OFFER = 0

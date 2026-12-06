@@ -195,16 +195,20 @@ object GroupActions {
     /**
      * Opuštění skupiny ZE SÍTĚ (před smazáním lokální kopie):
      *  - člen pošle adminovi [GroupLeave] → admin ho odebere a ostatní to uvidí,
-     *  - admin skupinu ZRUŠÍ: každý člen dostane [GroupRemoved] s důvodem
-     *    [GroupEnd.DISBANDED] (nástupnictví admina zatím není, bez admina by se
-     *    členství už nikdy nedalo změnit).
+     *  - admin BEZ nástupce skupinu ZRUŠÍ: každý člen dostane [GroupRemoved] s důvodem
+     *    [GroupEnd.DISBANDED] (bez admina by se členství už nikdy nedalo změnit).
      * Skončená skupina nic neposílá. Best-effort; vrací počet odeslaných oznámení.
+     *
+     * Admin s nástupcem ([successorId] = memberId jiného člena) skupinu NEruší, ale
+     * PŘEDÁ: podepíše roster bez sebe s novým adminem a novým GS ([GroupAdmin.handover])
+     * a balíky rozešle zbývajícím SVÝMI 1:1 kanály (jen on je má jistě ke všem).
      */
     fun leave(
         context: Context,
         group: Group,
         allContacts: List<Contact>,
         crypto: StorageCrypto = KeystoreStorageCrypto,
+        successorId: String? = null,
     ): Int {
         val current = GroupStore(context, crypto).getGroup(group.groupId) ?: group
         if (current.isEnded) return 0
@@ -217,12 +221,40 @@ object GroupActions {
                     RelaySync.sendGroupCtrl(context, admin, WireExt.GROUP_CTRL_LEAVE, GroupLeave.encode(GroupLeave(current.groupId)))
                 }.getOrDefault(false)) 1 else 0
         }
+        if (successorId != null && current.otherMembers().any { it.memberIdHex == successorId }) {
+            val result = try { GroupAdmin.handover(current, successorId) } catch (_: Exception) { return 0 }
+            var sent = 0
+            for (b in result.bundles) {
+                val c = contactOf(b.memberIdHex) ?: continue
+                val bundle = GroupBundle(b.payload, result.rosterBytesBase64, result.rosterSigBase64)
+                if (runCatching { RelaySync.sendGroupCtrl(context, c, WireExt.GROUP_CTRL_BUNDLE, GroupBundle.encode(bundle)) }.getOrDefault(false)) sent++
+            }
+            return sent
+        }
         val (rb, rsig) = try { GroupAdmin.disbandRoster(current) } catch (_: Exception) { return 0 }
         val notice = GroupRemoved.encode(GroupRemoved(current.groupId, GroupEnd.DISBANDED, rb, rsig))
         var sent = 0
         for (m in current.otherMembers()) {
             val c = contactOf(m.memberIdHex) ?: continue
             if (runCatching { RelaySync.sendGroupCtrl(context, c, WireExt.GROUP_CTRL_REMOVED, notice) }.getOrDefault(false)) sent++
+        }
+        return sent
+    }
+
+    /**
+     * NOVÝ admin (po předání): pošle [GroupLinkProbe] každému kontaktu, který ještě není
+     * navázaný na člena této skupiny. Kdo je člen, odpoví ACKem a admin si zapíše vazbu
+     * (bez ní by mu nešlo poslat balík). Vrací počet odeslaných dotazů.
+     */
+    fun probeLinks(context: Context, group: Group, allContacts: List<Contact>, crypto: StorageCrypto = KeystoreStorageCrypto): Int {
+        if (!group.amIAdmin || group.isEnded) return 0
+        val linked = GroupAdminState.memberContacts(context, group.groupId, crypto)
+            .filterKeys { id -> group.otherMembers().any { it.memberIdHex == id } }.values.toSet()
+        var sent = 0
+        for (c in allContacts) {
+            if (c.id in linked || c.keyBase64.isNullOrBlank()) continue
+            val probe = GroupLinkProbe.encode(GroupLink.probe(group))
+            if (runCatching { RelaySync.sendGroupCtrl(context, c, WireExt.GROUP_CTRL_LINK_PROBE, probe) }.getOrDefault(false)) sent++
         }
         return sent
     }
